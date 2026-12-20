@@ -37,7 +37,6 @@
       <section id="guide" aria-labelledby="guide-title">
         <div class="section-heading guide-heading">
           <div><h2 id="guide-title" tabindex="-1">Plan your ride</h2><p>Start with the ride you’re doing and the bottles you’ll bring.</p></div>
-          <button type="button" class="button outline" data-view="ride">Detailed planner</button>
         </div>
         <div class="guide-grid">
           <form id="guide-form" class="guide-form" novalidate>
@@ -207,66 +206,15 @@
           <aside class="panel results" aria-labelledby="recipe-title">
             <div id="recipe-output"></div>
             <div class="recipe-actions">
-              <button id="add-recipe" type="button" class="button primary">Add to detailed planner</button>
+              <button id="apply-recipe" type="button" class="button primary" hidden>Use this recipe in my plan</button>
               <button id="copy-recipe" type="button" class="button quiet">Copy recipe</button>
             </div>
             <p id="recipe-feedback" class="feedback" role="status"></p>
-            <button type="button" id="open-detailed" class="inline-button" data-view="ride" hidden>Open detailed planner</button>
             <label class="field copy-fallback" id="copy-fallback" hidden>Recipe text
               <textarea id="copy-text" rows="5" readonly></textarea>
             </label>
           </aside>
         </div>
-      </section>
-
-      <section id="ride" aria-labelledby="ride-title" hidden>
-        <div class="section-heading">
-          <div><h2 id="ride-title" tabindex="-1">Detailed planner <span id="nav-count" hidden></span></h2><p>Set your targets and decide what to carry, use and refill.</p></div>
-          <button type="button" id="load-example" class="button outline">Load example ride</button>
-        </div>
-        <div class="ride-grid">
-          <form id="ride-form" class="panel form-panel" novalidate>
-            <h3>Ride settings</h3>
-            <fieldset>
-              <legend>Duration</legend>
-              <div class="fields three">
-                <label class="input-unit"><span class="sr-only">Hours</span><input name="hours" type="number" min="0" step="1" value="3" required><span aria-hidden="true">h</span></label>
-                <label class="input-unit"><span class="sr-only">Minutes</span><input name="minutes" type="number" min="0" max="59" step="1" value="0" required><span aria-hidden="true">min</span></label>
-                <label class="input-unit"><span class="sr-only">Seconds</span><input name="seconds" type="number" min="0" max="59" step="1" value="0" required><span aria-hidden="true">sec</span></label>
-              </div>
-            </fieldset>
-            <div class="fields two">
-              <label class="field">Carb target <span class="input-unit"><input name="carbRate" type="number" min="0" step="any" value="60" required><span>g/h</span></span></label>
-              <label class="field">Ride fluid target <span class="input-unit"><input name="fluidTarget" type="number" min="0" step="any" placeholder="Optional"><span>mL</span></span></label>
-            </div>
-            <div class="fields two">
-              <label class="field">Other food carbs <span class="input-unit"><input name="food" type="number" min="0" step="any" value="0" required><span>g</span></span></label>
-              <label class="field">Plain water at start <span class="input-unit"><input name="startWater" type="number" min="0" step="any" value="0" required><span>mL</span></span></label>
-            </div>
-            <label class="checkbox-field"><input name="refill" type="checkbox"> A water refill is available</label>
-            <label class="field" id="refill-field" hidden>Plain water at refill <span class="input-unit"><input name="refillWater" type="number" min="0" step="any" value="0" required><span>mL</span></span></label>
-            <p id="ride-error" class="message error" role="alert" hidden></p>
-          </form>
-
-          <aside class="panel ride-results" aria-labelledby="summary-title">
-            <h3 id="summary-title">Ride totals</h3>
-            <div id="ride-output" aria-live="polite" aria-atomic="true"></div>
-            <button id="suggest-plan" type="button" class="button primary">Suggest a plan <span aria-hidden="true">↗</span></button>
-          </aside>
-        </div>
-
-        <section class="panel packing" aria-labelledby="packing-title">
-          <div class="sub-heading">
-            <div><h3 id="packing-title">Bottles and flasks</h3><p>Set how many you have, what you’ll pack, and how much you’ll use.</p></div>
-            <button type="button" class="button outline" data-view="bench">Mix another recipe</button>
-          </div>
-          <div id="packing-list"></div>
-        </section>
-
-        <section id="suggestions" aria-labelledby="suggestions-title" hidden>
-          <div class="section-heading"><div><h3 id="suggestions-title" tabindex="-1">Suggested plans</h3><p id="suggestions-caption"></p></div></div>
-          <div id="suggestions-list" class="suggestions-grid"></div>
-        </section>
       </section>
     </div>
 
