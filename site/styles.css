@@ -167,9 +167,9 @@ input::placeholder { color: #777268; }
 }
 
 /* The guided planner is the main working view. */
-body[data-view="guide"] .hero { min-height: 260px; }
-body[data-view="guide"] .hero h1 { font-size: clamp(2.9rem, 5.65vw, 4.55rem); }
-body[data-view="guide"] .hero-copy { padding-block: 1.45rem; }
+[data-view="guide"] .hero { min-height: 260px; }
+[data-view="guide"] .hero h1 { font-size: clamp(2.9rem, 5.65vw, 4.55rem); }
+[data-view="guide"] .hero-copy { padding-block: 1.45rem; }
 .guide-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.14fr); align-items: start; gap: 18px; }
 .guide-form, .guide-results { display: grid; min-width: 0; gap: 14px; }
 .guide-card { display: grid; gap: .84rem; }
@@ -216,9 +216,9 @@ input[type="datetime-local"] { max-width: 100%; }
 }
 
 @media (max-width: 540px) {
-  body[data-view="guide"] .hero { min-height: 178px; }
-  body[data-view="guide"] .hero h1 { font-size: clamp(2.35rem, 9vw, 3.15rem); }
-  body[data-view="guide"] .hero p { margin-top: .5rem; }
+  [data-view="guide"] .hero { min-height: 178px; }
+  [data-view="guide"] .hero h1 { font-size: clamp(2.35rem, 9vw, 3.15rem); }
+  [data-view="guide"] .hero p { margin-top: .5rem; }
   .guide-card { gap: .75rem; }
   .guide-metrics > div { padding: .68rem; }
 }

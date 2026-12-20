@@ -1,0 +1,12 @@
+node_modules/
+dist/
+output/
+playwright-report/
+test-results/
+.env
+.env.*
+.DS_Store
+
+# Track project source directories even when globally ignored.
+!/site/
+!/scripts/
