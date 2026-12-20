@@ -1,8 +1,21 @@
-import { numeric, recipeFor } from "./mix.mjs";
+import { numeric, recipeFor } from "./mix.ts";
+import type { MixKind, Recipe } from "./mix.ts";
 
-const hoursAt = (distance, speed) => Math.round(distance / speed * 60);
+export type Effort = "easy" | "steady" | "hard";
+export interface Container { id: string; kind: MixKind; volume: number }
+export type RecipeOverrides = Record<string, Recipe>;
+export interface Portion {
+  bottle: Container;
+  used: number;
+  carbs: number;
+  kind: "empty" | "drink" | "water" | "gel";
+  recipe?: Recipe | null;
+  doses?: number;
+}
 
-export function estimateMinutes(distance, slowerPace, fasterPace) {
+const hoursAt = (distance: number, speed: number) => Math.round(distance / speed * 60);
+
+export function estimateMinutes(distance: number, slowerPace: number, fasterPace: number) {
   if (![distance, slowerPace, fasterPace].every(value => Number.isFinite(value) && value > 0) ||
       slowerPace > fasterPace) return null;
   const low = hoursAt(distance, fasterPace);
@@ -13,12 +26,15 @@ export function estimateMinutes(distance, slowerPace, fasterPace) {
 const enduranceRanges = { easy: [30, 40], steady: [40, 55], hard: [45, 60] };
 const longRanges = { easy: [45, 55], steady: [55, 65], hard: [70, 80] };
 
-export function guidance({ minutes, effort, temperature, humidity, fuelTarget, waterTarget }) {
+export function guidance({ minutes, effort, temperature, humidity, fuelTarget, waterTarget }: {
+  minutes: number; effort: Effort; temperature: number | null; humidity: number | null;
+  fuelTarget: number | null; waterTarget: number | null;
+}) {
   const hours = minutes / 60;
   const hasWeather = Number.isFinite(temperature);
   // These bands pick a starting point inside the published fluid range.
-  const veryHot = temperature >= 30 && humidity >= 65;
-  const warm = temperature >= 26 || (temperature >= 23 && humidity >= 70);
+  const veryHot = temperature != null && temperature >= 30 && (humidity ?? 0) >= 65;
+  const warm = temperature != null && temperature >= 26 || (temperature != null && temperature >= 23 && (humidity ?? 0) >= 70);
   const fuel = minutes < 45 ? [0, 0] : minutes < 75 ? [0, effort === "hard" ? 30 : 15] :
     minutes < 150 ? enduranceRanges[effort] : longRanges[effort];
   const water = veryHot ? [600, 800] : warm ? [500, 700] : hasWeather ? [400, 600] : [400, 800];
@@ -28,20 +44,20 @@ export function guidance({ minutes, effort, temperature, humidity, fuelTarget, w
     carbs: Math.round(carbRate * hours), fluid: Math.round(waterRate * hours) };
 }
 
-export function standardRecipe(container) {
+export function standardRecipe(container: Container) {
   const gel = container.kind === "gel";
   return recipeFor({
     kind: container.kind, volume: container.volume, mode: "percent", amount: gel ? container.volume * 0.6 : 6,
     ratio: "standard", sodiumRate: 0, citrate: "unknown", dose: Math.min(container.volume, 25),
-  });
+  })!;
 }
 
-function planStart(bottles, gels, target, recipes, waterOnly) {
+function planStart(bottles: Container[], gels: Container[], target: RideAdvice, recipes: RecipeOverrides, waterOnly: Set<string>) {
   const drinks = bottles.filter(bottle => !waterOnly.has(bottle.id));
   const fillOrder = [...drinks, ...bottles.filter(bottle => waterOnly.has(bottle.id))];
   let fluidLeft = target.fluid;
   let carbLeft = target.carbs;
-  const portions = [];
+  const portions: Portion[] = [];
   let hasPlainWater = false;
   for (const bottle of fillOrder) {
     const recipe = waterOnly.has(bottle.id) ? null : recipes[bottle.id] ?? standardRecipe(bottle);
@@ -60,9 +76,10 @@ function planStart(bottles, gels, target, recipes, waterOnly) {
     carbLeft -= carbs;
   }
 
-  const gelPortions = [];
+  const gelPortions: Portion[] = [];
   for (const bottle of gels) {
     const recipe = recipes[bottle.id] ?? standardRecipe(bottle);
+    if (recipe.dose == null || recipe.doseCarbs == null) continue;
     const doses = hasPlainWater && recipe.doseCarbs > 0 ? Math.max(0, Math.ceil(carbLeft / recipe.doseCarbs)) : 0;
     const used = Math.min(bottle.volume, doses * recipe.dose);
     if (!used) continue;
@@ -73,18 +90,18 @@ function planStart(bottles, gels, target, recipes, waterOnly) {
   return [...portions, ...gelPortions];
 }
 
-function totals(portions) {
+function totals(portions: Portion[]) {
   return portions.reduce((sum, portion) => ({
     carbs: sum.carbs + portion.carbs,
     fluid: sum.fluid + (portion.kind === "gel" ? 0 : portion.used),
   }), { carbs: 0, fluid: 0 });
 }
 
-export function buildPacking(containers, advice, overrides, snackCarbs = 0, forceRefill = false) {
+export function buildPacking(containers: Container[], advice: RideAdvice, overrides: RecipeOverrides, snackCarbs = 0, forceRefill = false) {
   const bottles = containers.filter(bottle => bottle.kind === "drink");
   const gels = containers.filter(bottle => bottle.kind === "gel");
   const target = { ...advice, carbs: Math.max(0, advice.carbs - snackCarbs) };
-  const assignWater = [new Set(), ...bottles.map(bottle => new Set([bottle.id])), new Set(bottles.map(bottle => bottle.id))];
+  const assignWater = [new Set<string>(), ...bottles.map(bottle => new Set([bottle.id])), new Set(bottles.map(bottle => bottle.id))];
   const options = assignWater.map(water => {
     const portions = planStart(bottles, gels, target, overrides, water);
     const result = totals(portions);
@@ -102,7 +119,7 @@ export function buildPacking(containers, advice, overrides, snackCarbs = 0, forc
   const carry = options[0];
   const carbGap = Math.max(0, advice.carbs - carry.carbs - snackCarbs);
   const waterGap = Math.max(0, advice.fluid - carry.fluid);
-  const refills = [];
+  const refills: Portion[] = [];
   if ((advice.veryHot || forceRefill) && waterGap > 0) {
     let fluidLeft = waterGap;
     let carbLeft = carbGap;
@@ -121,6 +138,9 @@ export function buildPacking(containers, advice, overrides, snackCarbs = 0, forc
   return { carry, carbGap, waterGap, refills, afterRefill: totals(refills) };
 }
 
-export function optionalNumber(value) {
+export function optionalNumber(value: string) {
   return value === "" ? null : numeric(value);
 }
+
+export type RideAdvice = ReturnType<typeof guidance>;
+export type Packing = ReturnType<typeof buildPacking>;
