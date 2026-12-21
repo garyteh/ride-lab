@@ -97,31 +97,26 @@ function recipeText(recipe: Recipe) {
 }
 
 function RecipeOutput({ recipe }: { recipe: Recipe | null }) {
-  if (!recipe) return <div id="recipe-output">
-    <h3 id="recipe-title">Your recipe</h3>
-    <p className="empty">Enter valid mix settings to see your recipe.</p>
-  </div>;
-
-  const gel = recipe.kind === "gel";
-  const subline = gel
-    ? `${number(recipe.doseCarbs ?? 0, 2)} g carbs per ${number(recipe.dose ?? 0)} mL dose`
-    : recipe.sodium ? `${number(recipe.sodium)} mg sodium target per bottle` : "Mix to the finished volume below";
-  const hint = citrateInstruction(recipe);
+  const gel = recipe?.kind === "gel";
+  const hint = recipe && citrateInstruction(recipe);
   return (
-    <div id="recipe-output">
-      <h3 id="recipe-title">Your recipe</h3>
-      <div className="recipe-hero-stat">
-        <div className="hero-value">{number(recipe.carbs, 2)}<small> g</small></div>
-        <div><strong>Carbs per {gel ? "flask" : "bottle"}</strong><span>{subline}</span></div>
-      </div>
-      <dl className="ingredients">{ingredientRows(recipe).map(([label, value]) =>
-        <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-      {hint && <p className="microcopy">{hint}</p>}
-      <div className="mix-steps">
-        <h4>How to mix</h4>
-        <ol>{mixingSteps(recipe).map(step => <li key={step}>{step}</li>)}</ol>
-      </div>
-    </div>
+    <>
+      <header className="result-header">
+        <h2 id="recipe-title">Your recipe</h2>
+        {recipe && <p>{recipeName(recipe)} · {number(recipe.carbs, 2)} g carbs</p>}
+      </header>
+      {recipe ? <div className="result-body result-stack" id="recipe-output">
+        {gel && <p>{number(recipe.doseCarbs ?? 0, 2)} g carbs per {number(recipe.dose ?? 0)} mL dose</p>}
+        {!gel && recipe.sodium > 0 && <p>{number(recipe.sodium)} mg sodium target per bottle</p>}
+        <dl className="ingredients">{ingredientRows(recipe).map(([label, value]) =>
+          <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+        {hint && <p className="microcopy">{hint}</p>}
+        <div className="mix-steps">
+          <h3>How to mix</h3>
+          <ol>{mixingSteps(recipe).map(step => <li key={step}>{step}</li>)}</ol>
+        </div>
+      </div> : <p id="recipe-output" className="result-body muted">Enter valid mix settings to see your recipe.</p>}
+    </>
   );
 }
 
@@ -129,9 +124,10 @@ interface BenchProps {
   hidden: boolean;
   edit: RecipeEdit | null;
   onApply: (recipe: Recipe) => void;
+  onBack: () => void;
 }
 
-export function RecipeBench({ hidden, edit, onApply }: BenchProps) {
+export function RecipeBench({ hidden, edit, onApply, onBack }: BenchProps) {
   const [form, setForm] = useState(initialForm);
   const [feedback, setFeedback] = useState("");
   const [fallback, setFallback] = useState("");
@@ -210,11 +206,15 @@ export function RecipeBench({ hidden, edit, onApply }: BenchProps) {
   return (
       <section id="bench" aria-labelledby="bench-title" hidden={hidden}>
         <div className="section-heading">
-          <div><h2 id="bench-title" tabIndex={-1}>Recipe bench</h2><p>Pick a fuel level and see what to weigh.</p></div>
+          <div>
+            <h1 id="bench-title" tabIndex={-1}>Make a mix</h1>
+            <p>{edit ? `Editing ${recipeName(edit.recipe)} for your packing plan.` : "Pick a fuel level and see what to weigh."}</p>
+          </div>
+          {linked && <button type="button" className="button outline" onClick={onBack}>Back to packing plan</button>}
         </div>
 
-        <div className="bench-grid">
-          <form id="recipe-form" className="panel form-panel" noValidate onSubmit={event => event.preventDefault()}>
+        <div className="workspace-grid">
+          <form id="recipe-form" className="form-section" noValidate onSubmit={event => event.preventDefault()}>
             <fieldset className="preset-field">
               <legend>Container</legend>
               <div className="preset-grid">
@@ -310,17 +310,19 @@ export function RecipeBench({ hidden, edit, onApply }: BenchProps) {
             <p id="recipe-error" className="message error" role="alert" hidden={Boolean(recipe)}>Enter a positive volume, non-negative ingredient targets, and a gel dose no larger than the flask.</p>
           </form>
 
-          <aside className="panel results" aria-labelledby="recipe-title">
+          <section className="result-sheet" aria-labelledby="recipe-title">
             <RecipeOutput recipe={recipe} />
-            <div className="recipe-actions">
-              <button id="apply-recipe" type="button" className="button primary" hidden={!linked} disabled={!recipe} onClick={() => recipe && onApply(recipe)}>Use this recipe in my plan</button>
-              <button id="copy-recipe" type="button" className="button quiet" disabled={!recipe} onClick={copy}>Copy recipe</button>
+            <div className="recipe-result-actions">
+              <div className="recipe-actions">
+                <button id="apply-recipe" type="button" className="button primary" hidden={!linked} disabled={!recipe} onClick={() => recipe && onApply(recipe)}>Use this recipe in my plan</button>
+                <button id="copy-recipe" type="button" className={`button ${linked ? "outline" : "primary"}`} disabled={!recipe} onClick={copy}>Copy recipe</button>
+              </div>
+              <p id="recipe-feedback" className="feedback" role="status">{feedback}</p>
+              <label className="field copy-fallback" id="copy-fallback" hidden={!fallback}>Recipe text
+                <textarea id="copy-text" rows={5} readOnly ref={copyInput} value={fallback}></textarea>
+              </label>
             </div>
-            <p id="recipe-feedback" className="feedback" role="status">{feedback}</p>
-            <label className="field copy-fallback" id="copy-fallback" hidden={!fallback}>Recipe text
-              <textarea id="copy-text" rows={5} readOnly ref={copyInput} value={fallback}></textarea>
-            </label>
-          </aside>
+          </section>
         </div>
       </section>
   );

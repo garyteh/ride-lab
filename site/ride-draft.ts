@@ -16,8 +16,8 @@ export type RideFields = {
   timeMode: "ftp" | "manual";
   ftpUnit: FtpUnit; ftpWatts: string; ftpWattsPerKg: string; riderKg: string;
   start: string; locationMode: "current" | "town"; manualWeather: boolean;
-  town: string; townPlace: Place | null; temperature: string;
-  humidity: string; fuelTarget: string; waterTarget: string;
+  town: string; townPlace: Place | null; temperature: string; temperatureHigh: string;
+  humidity: string; humidityHigh: string; fuelTarget: string; waterTarget: string;
   fuelAdjustment: Adjustment; waterAdjustment: Adjustment;
   packedItems: PackagedItem[];
 };
@@ -47,8 +47,8 @@ function defaultFields(): RideFields {
   return {
     distance: "", climbing: "", hours: "", minutes: "", effort: "steady",
     timeMode: "ftp", ftpUnit: "watts", ftpWatts: "", ftpWattsPerKg: "", riderKg: "",
-    start: "", locationMode: "current", manualWeather: false, town: "", townPlace: null, temperature: "",
-    humidity: "", fuelTarget: "", waterTarget: "",
+    start: "", locationMode: "current", manualWeather: false, town: "", townPlace: null, temperature: "", temperatureHigh: "",
+    humidity: "", humidityHigh: "", fuelTarget: "", waterTarget: "",
     fuelAdjustment: "estimate", waterAdjustment: "estimate", packedItems: [],
   };
 }
@@ -65,7 +65,7 @@ function restoreDraft(value?: StoredRide | null): RideDraft | null {
       effort: form.effort === "easy" || form.effort === "hard" ? form.effort : "steady",
       ftpUnit: form.ftpUnit === "wattsPerKg" ? "wattsPerKg" : "watts",
       timeMode: form.timeMode ?? (manualTime(form) ? "manual" : "ftp"),
-      manualWeather: form.manualWeather ?? Boolean(form.temperature || form.humidity),
+      manualWeather: form.manualWeather ?? Boolean(form.temperature || form.temperatureHigh || form.humidity || form.humidityHigh),
       packedItems: Array.isArray(packedItems) ? packedItems : migratedItems,
     },
     containers: value.containers.filter(bottle => bottle && typeof bottle.id === "string" &&
@@ -130,16 +130,26 @@ export function rideMinutes(form: RideFields, estimate = estimateFor(form)) {
 
 export function planRide({ form, containers, overrides, showRefill }: RideDraft,
   minutes = rideMinutes(form), conditions: RideConditions | null = null) {
-  const temperature = form.manualWeather ? (form.temperature === "" ? null : Number(form.temperature)) : conditions?.temperature ?? null;
-  const humidity = form.manualWeather ? optionalNumber(form.humidity) : conditions?.humidity ?? null;
+  const temperatureLow = form.manualWeather && form.temperature ? Number(form.temperature) : null;
+  const temperatureHigh = form.manualWeather && form.temperatureHigh ? Number(form.temperatureHigh) : null;
+  const humidityLow = form.manualWeather ? optionalNumber(form.humidity) : null;
+  const humidityHigh = form.manualWeather ? optionalNumber(form.humidityHigh ?? "") : null;
+  const temperature = form.manualWeather ? temperatureHigh ?? temperatureLow : conditions?.temperature ?? null;
+  const humidity = form.manualWeather ? humidityHigh ?? humidityLow : conditions?.humidity ?? null;
   const fuelTarget = optionalNumber(form.fuelTarget);
   const waterTarget = optionalNumber(form.waterTarget);
-  const validNumbers = [humidity, fuelTarget, waterTarget, optionalNumber(form.distance), optionalNumber(form.climbing)]
+  const validNumbers = [temperatureLow, temperatureHigh, temperature, humidityLow, humidityHigh, humidity,
+    fuelTarget, waterTarget, optionalNumber(form.distance), optionalNumber(form.climbing)]
     .every(value => value == null || Number.isFinite(value));
   if (!minutes) return { error: form.timeMode === "ftp" ? "Enter distance and FTP to estimate your moving time." : "Enter your moving time above." } as const;
   if (!containers.every(validContainer)) return { error: "Enter a positive size for each container." } as const;
-  if (!validNumbers || (humidity ?? 0) > 100 || (temperature != null && !Number.isFinite(temperature))) {
+  if (!validNumbers || Math.max(humidity ?? 0, humidityLow ?? 0, humidityHigh ?? 0) > 100) {
     return { error: "Check that distances and targets are positive and humidity is between 0 and 100." } as const;
+  }
+
+  if ((temperatureLow != null && temperatureHigh != null && temperatureLow > temperatureHigh) ||
+      (humidityLow != null && humidityHigh != null && humidityLow > humidityHigh)) {
+    return { error: "Enter each weather range low to high." } as const;
   }
 
   const packaged: Array<NonNullable<ReturnType<typeof packagedFuel>> & { id: string }> = [];

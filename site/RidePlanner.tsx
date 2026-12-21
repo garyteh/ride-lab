@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { ChangeEvent, FormEvent } from "react";
 import type { RecipeEdit } from "./App";
 import { durationText } from "./format";
@@ -12,6 +12,9 @@ import type { RideDraft, RideFields } from "./ride-draft";
 import { useWeather } from "./useWeather";
 import { WeatherFields } from "./WeatherFields";
 
+const ridePhoto = new URL("./assets/coastal-ride.webp", import.meta.url).href;
+const smallRidePhoto = new URL("./assets/coastal-ride-small.webp", import.meta.url).href;
+
 interface PlannerProps {
   hidden: boolean;
   onEditRecipe: (recipe: Recipe, apply: RecipeEdit["apply"]) => void;
@@ -22,8 +25,8 @@ export function RidePlanner({ hidden, onEditRecipe }: PlannerProps) {
   const [draft, setDraft] = useState(initial.draft);
   const [saved, setSaved] = useState(initial.saved);
   const [preview, setPreview] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
   const [feedback, setFeedback] = useState("");
-  const foodDetails = useRef<HTMLDetailsElement>(null);
   const { form } = draft;
   const relativeFtp = form.ftpUnit === "wattsPerKg";
   const ftpField = relativeFtp ? "ftpWattsPerKg" : "ftpWatts";
@@ -47,10 +50,6 @@ export function RidePlanner({ hidden, onEditRecipe }: PlannerProps) {
     storeRide(draft, saved);
   }, [draft, saved]);
 
-  useEffect(() => {
-    if (initial.draft.form.packedItems.length && foodDetails.current) foodDetails.current.open = true;
-  }, [initial]);
-
   function update(patch: Partial<RideFields>) {
     setDraft(previous => ({ ...previous, form: { ...previous.form, ...patch } }));
     setFeedback("");
@@ -73,12 +72,6 @@ export function RidePlanner({ hidden, onEditRecipe }: PlannerProps) {
     if (!estimate) return;
     update({ timeMode: "manual", hours: String(Math.floor(estimate.middle / 60)), minutes: String(estimate.middle % 60) });
     focus("ride-hours");
-  }
-
-  function changeTimeMode() {
-    const timeMode = form.timeMode === "ftp" ? "manual" : "ftp";
-    update({ timeMode });
-    focus(timeMode === "ftp" ? "ftp-value" : "ride-hours");
   }
 
   function changeContainers(change: (current: RideDraft["containers"]) => RideDraft["containers"], id?: string) {
@@ -111,10 +104,20 @@ export function RidePlanner({ hidden, onEditRecipe }: PlannerProps) {
     setPreview(true);
     setFeedback("");
     if (!ready) {
-      requestAnimationFrame(() => document.getElementById("guide-error")?.scrollIntoView({ block: "nearest" }));
+      const invalid = event.currentTarget.querySelector("input[type=number]:invalid");
+      const target = invalid?.id || (!minutes ? (form.timeMode === "ftp" ? (distanceKm > 0 ? "ftp-value" : "ride-distance") : "ride-hours") : "guide-error");
+      const disclosure = invalid?.closest("details");
+      if (disclosure) disclosure.open = true;
+      focus(target);
     } else {
+      setReviewing(true);
       focus("guide-results");
     }
+  }
+
+  function editRide() {
+    setReviewing(false);
+    focus("ride-details-title");
   }
 
   function editRecipe(id: string, recipe: Recipe) {
@@ -134,8 +137,8 @@ export function RidePlanner({ hidden, onEditRecipe }: PlannerProps) {
   function restore() {
     if (!saved) return;
     setDraft(saved);
-    if (saved.form.packedItems.length && foodDetails.current) foodDetails.current.open = true;
     setPreview(true);
+    setReviewing(true);
     setFeedback("");
     focus("guide-results");
   }
@@ -143,46 +146,75 @@ export function RidePlanner({ hidden, onEditRecipe }: PlannerProps) {
   function enableRefill() {
     setDraft(previous => ({ ...previous, showRefill: true }));
     setFeedback("");
-    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('#guide-results [data-refill="1"]')?.focus());
+    focus("refill-title");
   }
 
   function addSnack(grams: number) {
     const item = newPackagedItem({ product: "custom", name: "Snack", carbs: String(grams) });
     update({ packedItems: [...form.packedItems, item] });
-    if (foodDetails.current) foodDetails.current.open = true;
+    setReviewing(false);
     focus(`food-carbs-${item.id}`);
   }
 
+  const routeFields = (
+    <div className="fields two">
+      <label className="field">Distance <span className="input-unit"><input id="ride-distance" type="number" name="distance" min="0" step="any"
+        required={form.timeMode === "ftp"} placeholder={form.timeMode === "manual" ? "Optional" : undefined} {...bind("distance")} /><span>km</span></span></label>
+      <label className="field">Total climbing <span className="input-unit"><input id="ride-climbing" type="number" name="climbing" min="0" step="any" placeholder="Optional" {...bind("climbing")} /><span>m</span></span></label>
+    </div>
+  );
+
   return (
-      <section id="guide" aria-labelledby="guide-title" hidden={hidden}>
-        <div className="section-heading guide-heading">
-          <div><h2 id="guide-title" tabIndex={-1}>Plan your ride</h2><p>Start with the ride you’re doing and the bottles you’ll bring.</p></div>
+    <section id="guide" tabIndex={-1} aria-labelledby={reviewing ? "packing-title" : "guide-title"} hidden={hidden}>
+      <div className="ride-welcome" hidden={reviewing}>
+        <picture className="ride-photo">
+          <source media="(max-width: 40rem)" srcSet={smallRidePhoto} />
+          <img src={ridePhoto} alt="" fetchPriority="high" />
+        </picture>
+        <div className="shell welcome-copy">
+          <div className="welcome-title">
+            <h1 id="guide-title">Plan your ride.</h1>
+            <p>Work out what to drink, eat and carry.</p>
+          </div>
+          {saved && <button type="button" className="button outline" onClick={restore}>Open saved packing plan</button>}
         </div>
-        <div className="guide-grid">
-          <form id="guide-form" className="guide-form" noValidate onSubmit={submit}>
-            <section className="panel guide-card" aria-labelledby="ride-details-title">
-              <h3 id="ride-details-title">Your ride</h3>
-              <div className="fields two">
-                <label className="field">Distance <span className="input-unit"><input type="number" name="distance" min="0" step="any" placeholder="Optional" {...bind("distance")} /><span>km</span></span></label>
-                <label className="field">Total climbing <span className="input-unit"><input type="number" name="climbing" min="0" step="any" placeholder="Optional" {...bind("climbing")} /><span>m</span></span></label>
-              </div>
-              <label className="field">How hard do you expect to ride?
-                <select name="effort" {...bind("effort")}>
-                  <option value="easy">Easy · comfortable conversation</option>
-                  <option value="steady">Steady · working but can talk</option>
-                  <option value="hard">Hard · little room for conversation</option>
-                </select>
-              </label>
+      </div>
+      <div id="guide-workspace" className="shell workspace" tabIndex={-1}>
+        <form id="guide-form" className="guide-form" data-validated={Boolean(error)} noValidate onSubmit={submit} hidden={reviewing}>
+          <div className="ride-setup-grid">
+            <section className="form-section" aria-labelledby="ride-details-title">
+              <h2 id="ride-details-title" tabIndex={-1}>Ride details</h2>
               <fieldset className="moving-time">
-                <legend>Moving time</legend>
+                <legend className="sr-only">Moving time</legend>
+                <div className="time-method">
+                  <button type="button" className="button" aria-pressed={form.timeMode === "ftp"}
+                    onClick={() => update({ timeMode: "ftp" })}>Estimate from FTP</button>
+                  <button type="button" className="button" aria-pressed={form.timeMode === "manual"}
+                    onClick={() => update({ timeMode: "manual" })}>I know my time</button>
+                </div>
                 {form.timeMode === "manual" ? (
                   <div className="fields two">
-                    <label className="input-unit"><span className="sr-only">Ride hours</span><input id="ride-hours" name="hours" type="number" min="0" step="1" placeholder="0" {...bind("hours")} /><span aria-hidden="true">h</span></label>
-                    <label className="input-unit"><span className="sr-only">Ride minutes</span><input name="minutes" type="number" min="0" max="59" step="1" placeholder="0" {...bind("minutes")} /><span aria-hidden="true">min</span></label>
+                    <label className="field">Hours<input id="ride-hours" aria-label="Ride hours" name="hours" type="number" min="0" step="1" placeholder="0" {...bind("hours")} /></label>
+                    <label className="field">Minutes<input id="ride-minutes" aria-label="Ride minutes" name="minutes" type="number" min="0" max="59" step="1" placeholder="0" {...bind("minutes")} /></label>
                   </div>
                 ) : <div className="ftp-fields" id="time-estimator">
+                  {routeFields}
                   <div className="field">
-                    <label htmlFor="ftp-value">FTP</label>
+                    <div className="ftp-label">
+                      <label htmlFor="ftp-value">FTP</label>
+                      <details className="estimate-help"
+                        onBlur={event => {
+                          if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+                        }}
+                        onKeyDown={event => {
+                          if (event.key === "Escape" && event.currentTarget.open) event.currentTarget.open = false;
+                        }}>
+                        <summary aria-label="Estimate assumptions"><span aria-hidden="true">?</span></summary>
+                        <p>Uses {easier}–{harder}% of FTP on paved roads in calm wind, with 10 kg for bike and gear.
+                          {!relativeFtp && ` Rider weight is ${riderKg > 0 ? riderKg : defaultRiderKg} kg in this estimate.`}
+                          {" "}Climbing is averaged across the route. Leave climbing blank for a flat estimate.</p>
+                      </details>
+                    </div>
                     <div className="ftp-input">
                       <input id="ftp-value" name={ftpField} min="0" step="any" type="number" inputMode="decimal" {...bind(ftpField)} />
                       <select aria-label="FTP unit" name="ftpUnit" {...bind("ftpUnit")}>
@@ -193,7 +225,7 @@ export function RidePlanner({ hidden, onEditRecipe }: PlannerProps) {
                   </div>
                   {relativeFtp && <label className="field">Rider weight
                     <span className="input-unit">
-                      <input name="riderKg" min="0" step="any" type="number" inputMode="decimal" {...bind("riderKg")} />
+                      <input id="rider-weight" name="riderKg" min="0" step="any" type="number" inputMode="decimal" {...bind("riderKg")} />
                       <span>kg</span>
                     </span>
                   </label>}
@@ -203,53 +235,64 @@ export function RidePlanner({ hidden, onEditRecipe }: PlannerProps) {
                     </> : estimatePrompt}</p>
                     {estimate && <button className="button outline" type="button" onClick={useEstimate}>Use {durationText(estimate.middle)} and edit</button>}
                   </div>
-                  <p>
-                    Uses {easier}–{harder}% of FTP on paved roads in calm wind, with 10 kg for bike and gear.
-                    {!relativeFtp && ` Rider weight is ${riderKg > 0 ? riderKg : defaultRiderKg} kg in this estimate.`}
-                    {" "}Climbing is averaged across the route. Leave climbing blank for a flat estimate.
-                  </p>
                 </div>}
-                <button type="button" className="inline-button" onClick={changeTimeMode}>
-                  {form.timeMode === "ftp" ? "Enter time manually" : "Estimate from my FTP"}
-                </button>
               </fieldset>
+              {form.timeMode === "manual" && <details className="disclosure">
+                <summary>Distance and climbing{form.distance && <small>{form.distance} km</small>}</summary>
+                {routeFields}
+              </details>}
+              <div className="field">
+                <label htmlFor="ride-effort">Effort</label>
+                <select id="ride-effort" name="effort" {...bind("effort")}>
+                  <option value="easy">Easy · comfortable conversation</option>
+                  <option value="steady">Steady · working but can talk</option>
+                  <option value="hard">Hard · little room for conversation</option>
+                </select>
+              </div>
             </section>
-
             <WeatherFields form={form} weather={weather} update={update} />
-
-            <section className="panel guide-card" aria-labelledby="containers-title">
-              <div><h3 id="containers-title">What can you carry?</h3><p className="muted">Add one entry for each bottle or flask you’re bringing.</p></div>
-              <div id="guide-containers" className="guide-containers">
-                {draft.containers.map((container, index) => {
-                  const name = container.kind === "gel" ? "Gel flask" : "Bottle";
-                  return (
-                    <div className="guide-container" key={container.id}>
-                      <label className="field">{name} {index + 1} size (mL)
-                        <input type="number" min="1" step="1" required value={container.volume ?? ""}
-                          id={`size-${container.id}`} onChange={event => resize(container.id, event.target.value)} />
-                      </label>
-                      <button type="button" className="remove-button" aria-label={`Remove ${name.toLowerCase()} ${index + 1}`}
-                        onClick={() => remove(container.id)}>×</button>
-                    </div>
-                  );
-                })}
-              </div>
-              <div className="guide-actions">
-                <button className="button outline" type="button" id="add-bottle" onClick={() => add("drink", 750)}>Add bottle</button>
-                <button className="button outline" type="button" id="add-flask" onClick={() => add("gel", 150)}>Add gel flask</button>
-              </div>
-              <PackagedFuelFields items={form.packedItems} onChange={packedItems => update({ packedItems })} detailsRef={foodDetails} />
-              <PackingAdjustments form={form} advice={ready?.advice} bottle={bottle?.volume ?? undefined} update={update} />
-              <p id="guide-error" className="message error" role="alert" hidden={!error}>{error}</p>
-              <button className="button primary" type="submit">Show my packing plan <span aria-hidden="true">↗</span></button>
-            </section>
-          </form>
-          <div id="guide-results" className="guide-results" tabIndex={-1} aria-label="Your packing plan">
-            <PackingResults plan={preview ? ready : null} hasError={Boolean(error)} draft={draft} saved={Boolean(saved)}
-              feedback={feedback} onEditRecipe={editRecipe} onSave={save} onRestore={restore}
-              onRefill={enableRefill} onSnack={addSnack} />
           </div>
-        </div>
-      </section>
+          <section className="form-section" aria-labelledby="containers-title">
+            <h2 id="containers-title">What you’ll carry</h2>
+            <div className="ride-kit-grid">
+              <div className="kit-controls">
+                <div id="guide-containers" className="guide-containers">
+                  {draft.containers.map((container, index) => {
+                    const name = container.kind === "gel" ? "Gel flask" : "Bottle";
+                    return (
+                      <div className="field" key={container.id}>
+                        <label htmlFor={`size-${container.id}`}>{name} {index + 1}</label>
+                        <div className="kit-input">
+                          <div className="kit-amount">
+                            <input type="number" min="1" step="1" required value={container.volume ?? ""}
+                              id={`size-${container.id}`} aria-label={`${name} ${index + 1} size (mL)`}
+                              onChange={event => resize(container.id, event.target.value)} />
+                            <span className="kit-unit" aria-hidden="true">mL</span>
+                          </div>
+                          <button type="button" className="kit-remove" aria-label={`Remove ${name.toLowerCase()} ${index + 1}`}
+                            onClick={() => remove(container.id)} />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="guide-actions">
+                  <button className="button outline" type="button" id="add-bottle" onClick={() => add("drink", 750)}>Add bottle</button>
+                  <button className="button outline" type="button" id="add-flask" onClick={() => add("gel", 150)}>Add gel flask</button>
+                </div>
+              </div>
+              <PackagedFuelFields items={form.packedItems} onChange={packedItems => update({ packedItems })} />
+            </div>
+            <PackingAdjustments form={form} advice={ready?.advice} bottle={bottle?.volume ?? undefined} update={update} />
+            <p id="guide-error" className="message error" role="alert" tabIndex={-1} hidden={!error}>{error}</p>
+          </section>
+          <button className="button primary submit-plan" type="submit">Review packing plan <span aria-hidden="true">→</span></button>
+        </form>
+        {reviewing && <PackingResults plan={ready} draft={draft} feedback={feedback}
+          forecastDescription={weather.conditions ? weather.message : undefined}
+          onEditRide={editRide} onRestore={saved ? restore : undefined}
+          onEditRecipe={editRecipe} onSave={save} onRefill={enableRefill} onSnack={addSnack} />}
+      </div>
+    </section>
   );
 }
