@@ -3,10 +3,10 @@ import type { ChangeEvent } from "react";
 import type { RecipeEdit } from "./App";
 import { number } from "./format";
 import { numeric, ratioLabels, recipeFor } from "./mix.ts";
-import type { Citrate, MixKind, MixMode, Ratio, Recipe } from "./mix.ts";
+import type { Citrate, MixKind, MixMode, Ratio, Recipe, SodiumIngredient } from "./mix.ts";
 
 const fuelLevels = { light: 4, everyday: 6, more: 8 } as const;
-const levelLabels = { light: "Light", everyday: "Everyday", more: "More fuel" };
+const levelLabels = { light: "Light", everyday: "Everyday", more: "Stronger" };
 const levels = ["light", "everyday", "more"] as const;
 type FuelLevel = typeof levels[number];
 type Preset = "150" | "750" | "950" | "custom";
@@ -18,15 +18,16 @@ interface RecipeForm {
   volume: string;
   amount: string;
   ratio: Ratio;
-  addSodium: boolean;
+  sodiumIngredient: SodiumIngredient;
   sodiumRate: string;
   citrate: Citrate;
+  citrateMgPerGram: string;
   dose: string;
 }
 
 const initialForm: RecipeForm = {
   preset: "750", kind: "drink", mode: "percent", volume: "750", amount: "6", ratio: "standard",
-  addSodium: false, sodiumRate: "500", citrate: "unknown", dose: "25",
+  sodiumIngredient: "none", sodiumRate: "500", citrate: "unknown", citrateMgPerGram: "", dose: "25",
 };
 
 function presetCarbs(gel: boolean, volume: number, level: FuelLevel) {
@@ -41,8 +42,9 @@ function formFromRecipe(recipe: Recipe): RecipeForm {
   return {
     preset, kind: recipe.kind, mode: "percent", volume: String(recipe.volume),
     amount: String(gel ? recipe.carbs : recipe.concentration), ratio: recipe.ratio,
-    addSodium: recipe.sodium > 0, sodiumRate: String(recipe.sodiumRate || 500),
-    citrate: recipe.citrate ?? "unknown", dose: String(recipe.dose ?? 25),
+    sodiumIngredient: recipe.sodiumIngredient ?? (recipe.sodium > 0 ? "citrate" : "none"),
+    sodiumRate: String(recipe.sodiumRate || 500), citrate: recipe.citrate ?? "unknown",
+    citrateMgPerGram: String(recipe.citrateMgPerGram ?? ""), dose: String(recipe.dose ?? 25),
   };
 }
 
@@ -67,8 +69,8 @@ function mixingSteps(recipe: Recipe) {
 }
 
 function citrateInstruction(recipe: Recipe) {
-  return recipe.sodium && recipe.citrateGrams == null
-    ? "Check your food-grade trisodium citrate label before weighing it."
+  return recipe.sodium > 0 && recipe.sodiumIngredient !== "salt" && (recipe.ingredientGrams ?? recipe.citrateGrams) == null
+    ? "Check your packet or supplier specification for the citrate form or sodium per gram before weighing it."
     : "";
 }
 
@@ -78,10 +80,8 @@ function ingredientRows(recipe: Recipe) {
     ["Maltodextrin", `${number(recipe.maltodextrin, 2)} g`],
   ];
   if (recipe.sodium > 0) {
-    const grams = recipe.citrateGrams == null
-      ? "—"
-      : `${number(recipe.citrateGrams, 2)} g`;
-    rows.push(["Trisodium citrate", grams]);
+    const grams = recipe.ingredientGrams ?? recipe.citrateGrams;
+    rows.push([recipe.sodiumIngredient === "salt" ? "Table salt" : "Sodium citrate powder", grams == null ? "—" : `${number(grams, 2)} g`]);
   }
   return rows;
 }
@@ -105,7 +105,7 @@ function RecipeOutput({ recipe }: { recipe: Recipe | null }) {
   const gel = recipe.kind === "gel";
   const subline = gel
     ? `${number(recipe.doseCarbs ?? 0, 2)} g carbs per ${number(recipe.dose ?? 0)} mL dose`
-    : recipe.sodium ? `${number(recipe.sodium)} mg sodium per bottle` : "Mix to the finished volume below";
+    : recipe.sodium ? `${number(recipe.sodium)} mg sodium target per bottle` : "Mix to the finished volume below";
   const hint = citrateInstruction(recipe);
   return (
     <div id="recipe-output">
@@ -136,14 +136,17 @@ export function RecipeBench({ hidden, edit, onApply }: BenchProps) {
   const [feedback, setFeedback] = useState("");
   const [fallback, setFallback] = useState("");
   const details = useRef<HTMLDetailsElement>(null);
-  const amountInput = useRef<HTMLInputElement>(null);
   const copyInput = useRef<HTMLTextAreaElement>(null);
   const clipboardVersion = useRef(0);
   const linked = Boolean(edit);
   const gel = form.kind === "gel";
-  const grams = gel || form.mode === "grams";
+  const hasSodium = !gel && form.sodiumIngredient !== "none";
   const volume = numeric(form.volume);
-  const recipe = recipeFor({ ...form, sodiumRate: form.addSodium ? form.sodiumRate : 0 });
+  const recipe = recipeFor(form);
+  const carbs = gel || form.mode === "grams" ? form.amount : volume > 0 && form.amount !== ""
+    ? String(Number((volume * numeric(form.amount) / 100).toPrecision(14))) : "";
+  const concentration = form.mode === "percent" ? form.amount : volume > 0 && form.amount !== ""
+    ? String(Number((numeric(form.amount) * 100 / volume).toPrecision(8))) : "";
   const selectedLevel = levels.find(level => (!gel || level !== "more") && recipe &&
     Math.abs(recipe.carbs - presetCarbs(gel, volume, level)) < 0.001);
 
@@ -187,14 +190,7 @@ export function RecipeBench({ hidden, edit, onApply }: BenchProps) {
   }
 
   function chooseLevel(level: FuelLevel) {
-    update({ amount: String(grams ? presetCarbs(gel, volume, level) : fuelLevels[level]) });
-  }
-
-  function switchMode() {
-    const mode = form.mode === "percent" ? "grams" : "percent";
-    const amount = recipe ? String(Number((mode === "grams" ? recipe.carbs : recipe.concentration).toPrecision(14))) : form.amount;
-    update({ mode, amount });
-    amountInput.current?.focus();
+    update({ mode: gel ? "grams" : "percent", amount: String(gel ? presetCarbs(true, volume, level) : fuelLevels[level]) });
   }
 
   async function copy() {
@@ -234,7 +230,7 @@ export function RecipeBench({ hidden, edit, onApply }: BenchProps) {
             </label>
 
             <fieldset>
-              <legend>How much fuel should it carry?</legend>
+              <legend>Mix strength</legend>
               <div className="preset-grid fuel-options" id="fuel-options">
                 {levels.map(level => (
                   <label key={level} hidden={gel && level === "more"}>
@@ -246,18 +242,37 @@ export function RecipeBench({ hidden, edit, onApply }: BenchProps) {
               </div>
               <p className="microcopy" id="fuel-explanation">{gel
                 ? "Light carries less fuel per squeeze. Everyday fits more into the same flask. Take either with plain water."
-                : "Light leaves more of your fuel for gel or food. More fuel puts more carbs into the same bottle and makes it stronger."}</p>
+                : "Stronger adds carbs to the same bottle. Light leaves more of the ride’s fuel for gels or food."}</p>
             </fieldset>
+            <label className="field">Carbs in this {gel ? "flask" : "bottle"}
+              <span className="input-unit"><input type="number" name="amount" min="0" step="any" value={carbs}
+                onChange={event => update({ mode: "grams", amount: event.target.value })} /><span aria-hidden="true">g</span></span>
+            </label>
             <div id="sodium-choice" hidden={gel}>
-              <label className="checkbox-field"><input type="checkbox" name="addSodium" checked={form.addSodium} onChange={event => update({ addSodium: event.target.checked })} /> Add sodium to this drink</label>
-              <p className="microcopy">Sodium is one of the salts you lose in sweat. Food-grade trisodium citrate is a powder that adds it to a drink. Check the packet for “trisodium citrate” and its form so Fuel Lab can calculate the powder weight.</p>
-              <label className="field" id="citrate-field" hidden={gel || !form.addSodium}>What does the packet say?
-                <select name="citrate" value={form.citrate} onChange={event => update({ citrate: event.target.value as Citrate })}>
-                  <option value="unknown">I’m not sure</option>
-                  <option value="dihydrate">Trisodium citrate dihydrate</option>
-                  <option value="anhydrous">Trisodium citrate anhydrous</option>
+              <label className="field">What will you add for sodium?
+                <select value={form.sodiumIngredient} onChange={event => update({ sodiumIngredient: event.target.value as SodiumIngredient })}>
+                  <option value="none">None</option>
+                  <option value="salt">Table salt</option>
+                  <option value="citrate">Sodium citrate powder</option>
                 </select>
               </label>
+              <p className="microcopy">Table salt and sodium citrate both supply sodium. The weight to add depends on the ingredient and its label.</p>
+              {form.sodiumIngredient === "salt" && <p className="microcopy">Uses about 393 mg of sodium per gram of plain table salt. Check your packet if you use a blend or salt substitute.</p>}
+              <label className="field" hidden={form.sodiumIngredient !== "citrate"}>What does the packet say?
+                <select name="citrate" value={form.citrate} onChange={event => update({ citrate: event.target.value as Citrate })}>
+                  <option value="unknown">Form or sodium content unknown</option>
+                  <option value="dihydrate">Trisodium citrate dihydrate</option>
+                  <option value="anhydrous">Trisodium citrate anhydrous</option>
+                  <option value="label">I have sodium per gram</option>
+                </select>
+              </label>
+              {form.sodiumIngredient === "citrate" && form.citrate === "label" && <label className="field">Sodium per gram from the packet
+                <span className="input-unit"><input type="number" min="0" max="1000" step="any" value={form.citrateMgPerGram}
+                  onChange={event => update({ citrateMgPerGram: event.target.value })} /><span>mg/g</span></span>
+              </label>}
+              {form.sodiumIngredient === "citrate" && form.citrate === "unknown" && <p className="microcopy">
+                Check the label or supplier specification for the citrate form or sodium per gram.
+              </p>}
             </div>
             <details className="disclosure" id="recipe-details" ref={details}>
               <summary>Fine-tune recipe</summary>
@@ -266,14 +281,12 @@ export function RecipeBench({ hidden, edit, onApply }: BenchProps) {
               <label className="field">Finished volume
                 <span className="input-unit"><input type="number" name="volume" min="0.01" step="any" value={form.volume} required disabled={linked} onChange={event => update({ volume: event.target.value, preset: "custom" })} /><span>mL</span></span>
               </label>
-              <div className="field">
-                <label htmlFor="recipe-amount" id="amount-label">{grams ? "Total carbs" : "Carb concentration"}</label>
+              <label className="field" hidden={gel}>Carb concentration
                 <span className="input-unit">
-                  <input type="number" name="amount" id="recipe-amount" min="0" step="any" value={form.amount} required onChange={event => update({ amount: event.target.value })} ref={amountInput} />
-                  <span id="amount-unit">{grams ? "g" : "%"}</span>
+                  <input type="number" min="0" step="any" value={concentration} onChange={event => update({ mode: "percent", amount: event.target.value })} />
+                  <span>%</span>
                 </span>
-                <button type="button" className="inline-button" id="switch-mode" hidden={gel} onClick={switchMode}>{grams ? "Enter concentration" : "Enter total grams"}</button>
-              </div>
+              </label>
             </div>
 
             <label className="field">Glucose to fructose
@@ -284,7 +297,7 @@ export function RecipeBench({ hidden, edit, onApply }: BenchProps) {
               </select>
             </label>
 
-            <div id="drink-fields" className="fields two" hidden={gel || !form.addSodium}>
+            <div id="drink-fields" className="fields two" hidden={!hasSodium}>
               <label className="field">Sodium target
                 <span className="input-unit"><input type="number" name="sodiumRate" min="0" step="any" value={form.sodiumRate} required onChange={event => update({ sodiumRate: event.target.value })} /><span>mg/L</span></span>
               </label>

@@ -58,11 +58,11 @@ export function PackingResults({
     </section>
   );
 
-  const { minutes, snack, advice, packing } = plan;
+  const { minutes, packaged, packagedCarbs, advice, packing } = plan;
   const { carry, carbGap, waterGap, refills, afterRefill } = packing;
   const weatherReason = advice.veryHot ? "The weather is very hot and humid, so the estimate makes room for more water." :
     advice.warm ? "The forecast or manual conditions are warm, so the estimate makes room for more water." :
-    advice.hasWeather ? "The current estimate uses the cooler conditions you entered." :
+    advice.hasWeather ? "The current estimate uses the cooler ride conditions." :
     "Weather is unknown, so this uses a wider starting range.";
   const suggestedSnack = Math.ceil(carbGap);
   const used = carry.portions.filter(portion => portion.used > 0);
@@ -84,7 +84,11 @@ export function PackingResults({
 
       <section className="panel guide-card">
         <h3>Pack for a ride without stops</h3>
-        <p>Planned intake · <strong>{number(carry.carbs + snack)} g</strong> of carbs {snack ? `(including ${number(snack)} g from your snack)` : ""} · <strong>{number(carry.fluid)} mL</strong> of drink and water</p>
+        <p>Planned intake · <strong>{number(carry.carbs + packagedCarbs)} g</strong> of carbs · <strong>{number(carry.fluid)} mL</strong> of drink and water</p>
+        {packaged.map(food => <div className="guide-portion" key={food.id}><div>
+          <strong>{food.quantity} × {food.name}</strong>
+          <p>{number(food.carbs)} g of carbs · 0 mL of drinking fluid</p>
+        </div></div>)}
         {used.length ? used.map(portion => <PortionRow key={portion.bottle.id} portion={portion} onEdit={onEditRecipe} />)
           : <p className="muted">Add a container to see what to carry.</p>}
         {gelNotice && <p className="message">Add a water bottle to include gel in the plan.</p>}

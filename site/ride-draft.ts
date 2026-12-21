@@ -1,12 +1,25 @@
-import { localDateTime } from "./forecast.ts";
-import { buildPacking, guidance, optionalNumber } from "./guide-model.ts";
-import type { Container, Effort, RecipeOverrides } from "./guide-model.ts";
+import type { Place, RideConditions, SavedForecast } from "./forecast.ts";
+import { buildPacking, estimateMinutes, guidance, optionalNumber, packagedFuel } from "./guide-model.ts";
+import type { Adjustment, Container, Effort, FtpUnit, RecipeOverrides } from "./guide-model.ts";
 import { numeric } from "./mix.ts";
+
+export interface PackagedItem {
+  id: string;
+  product: string;
+  servings: string;
+  carbs: string;
+  name: string;
+}
 
 export type RideFields = {
   distance: string; climbing: string; hours: string; minutes: string; effort: Effort;
-  paceLow: string; paceHigh: string; start: string; town: string; temperature: string;
-  humidity: string; snack: string; fuelTarget: string; waterTarget: string;
+  timeMode: "ftp" | "manual";
+  ftpUnit: FtpUnit; ftpWatts: string; ftpWattsPerKg: string; riderKg: string;
+  start: string; locationMode: "current" | "town"; manualWeather: boolean;
+  town: string; townPlace: Place | null; temperature: string;
+  humidity: string; fuelTarget: string; waterTarget: string;
+  fuelAdjustment: Adjustment; waterAdjustment: Adjustment;
+  packedItems: PackagedItem[];
 };
 export type DraftContainer = Omit<Container, "volume"> & { volume: number | null };
 export interface RideDraft {
@@ -14,40 +27,57 @@ export interface RideDraft {
   containers: DraftContainer[];
   overrides: RecipeOverrides;
   showRefill: boolean;
+  forecast?: SavedForecast;
 }
 
 const storageKey = "fuel-lab-guided-v1";
+type StoredRide = Omit<RideDraft, "form"> & {
+  form: Partial<RideFields> & { gelId?: string; gelQuantity?: string; customGelCarbs?: string; snack?: string };
+};
 
 export function newContainer(kind: Container["kind"], volume: number): Container {
   return { kind, volume, id: crypto.randomUUID() };
 }
 
+export function newPackagedItem(fields: Partial<Omit<PackagedItem, "id">> = {}): PackagedItem {
+  return { id: crypto.randomUUID(), product: "", servings: "1", carbs: "", name: "", ...fields };
+}
+
 function defaultFields(): RideFields {
   return {
     distance: "", climbing: "", hours: "", minutes: "", effort: "steady",
-    paceLow: "", paceHigh: "", start: localDateTime(), town: "", temperature: "",
-    humidity: "", snack: "", fuelTarget: "", waterTarget: "",
+    timeMode: "ftp", ftpUnit: "watts", ftpWatts: "", ftpWattsPerKg: "", riderKg: "",
+    start: "", locationMode: "current", manualWeather: false, town: "", townPlace: null, temperature: "",
+    humidity: "", fuelTarget: "", waterTarget: "",
+    fuelAdjustment: "estimate", waterAdjustment: "estimate", packedItems: [],
   };
 }
 
-function restoreDraft(value?: RideDraft | null): RideDraft | null {
+function restoreDraft(value?: StoredRide | null): RideDraft | null {
   if (!value?.form || !Array.isArray(value.containers)) return null;
-  const defaults = defaultFields();
+  const { gelId, gelQuantity, customGelCarbs, snack, packedItems, ...form } = value.form;
+  const migratedItems: PackagedItem[] = [];
+  if (gelId) migratedItems.push({ id: "saved-gel", product: gelId, servings: gelQuantity ?? "1", carbs: customGelCarbs ?? "", name: "" });
+  if (snack && numeric(snack) > 0) migratedItems.push({ id: "saved-snack", product: "custom", servings: "1", carbs: snack, name: "Snack" });
   return {
     form: {
-      ...defaults, ...value.form,
-      effort: value.form.effort === "easy" || value.form.effort === "hard" ? value.form.effort : "steady",
-      start: value.form.start || defaults.start,
+      ...defaultFields(), ...form,
+      effort: form.effort === "easy" || form.effort === "hard" ? form.effort : "steady",
+      ftpUnit: form.ftpUnit === "wattsPerKg" ? "wattsPerKg" : "watts",
+      timeMode: form.timeMode ?? (manualTime(form) ? "manual" : "ftp"),
+      manualWeather: form.manualWeather ?? Boolean(form.temperature || form.humidity),
+      packedItems: Array.isArray(packedItems) ? packedItems : migratedItems,
     },
     containers: value.containers.filter(bottle => bottle && typeof bottle.id === "string" &&
       (bottle.kind === "drink" || bottle.kind === "gel")),
     overrides: value.overrides ?? {},
     showRefill: Boolean(value.showRefill),
+    forecast: value.forecast,
   };
 }
 
 export function initialRide() {
-  let stored: { draft?: RideDraft; saved?: RideDraft } = {};
+  let stored: { draft?: StoredRide; saved?: StoredRide } = {};
   try {
     stored = JSON.parse(localStorage.getItem(storageKey) ?? "{}") ?? {};
   } catch {
@@ -73,7 +103,7 @@ export function storeRide(draft: RideDraft, saved: RideDraft | null) {
   }
 }
 
-export function readTime(form: RideFields) {
+function manualTime(form: Partial<Pick<RideFields, "hours" | "minutes">>) {
   const hours = numeric(form.hours || 0);
   const minutes = numeric(form.minutes || 0);
   const total = hours * 60 + minutes;
@@ -81,27 +111,49 @@ export function readTime(form: RideFields) {
     Number.isSafeInteger(total) && total > 0 ? total : null;
 }
 
+export function estimateFor(form: RideFields) {
+  const riderKg = numeric(form.riderKg);
+  return estimateMinutes({
+    distanceKm: numeric(form.distance), ascentM: numeric(form.climbing || 0), effort: form.effort,
+    ftp: numeric(form.ftpUnit === "wattsPerKg" ? form.ftpWattsPerKg : form.ftpWatts),
+    ftpUnit: form.ftpUnit, riderKg: riderKg > 0 ? riderKg : null,
+  });
+}
+
 function validContainer(container: DraftContainer): container is Container {
   return container.volume != null && Number.isSafeInteger(container.volume) && container.volume > 0;
 }
 
-export function planRide({ form, containers, overrides, showRefill }: RideDraft) {
-  const minutes = readTime(form);
-  const temperature = form.temperature === "" ? null : Number(form.temperature);
-  const humidity = optionalNumber(form.humidity);
+export function rideMinutes(form: RideFields, estimate = estimateFor(form)) {
+  return form.timeMode === "ftp" ? estimate?.middle ?? null : manualTime(form);
+}
+
+export function planRide({ form, containers, overrides, showRefill }: RideDraft,
+  minutes = rideMinutes(form), conditions: RideConditions | null = null) {
+  const temperature = form.manualWeather ? (form.temperature === "" ? null : Number(form.temperature)) : conditions?.temperature ?? null;
+  const humidity = form.manualWeather ? optionalNumber(form.humidity) : conditions?.humidity ?? null;
   const fuelTarget = optionalNumber(form.fuelTarget);
   const waterTarget = optionalNumber(form.waterTarget);
-  const snack = optionalNumber(form.snack) ?? 0;
-  const validNumbers = [humidity, fuelTarget, waterTarget, snack, optionalNumber(form.distance), optionalNumber(form.climbing)]
+  const validNumbers = [humidity, fuelTarget, waterTarget, optionalNumber(form.distance), optionalNumber(form.climbing)]
     .every(value => value == null || Number.isFinite(value));
-  if (!minutes) return { error: "Enter a riding time or use the time estimate above." } as const;
+  if (!minutes) return { error: form.timeMode === "ftp" ? "Enter distance and FTP to estimate your moving time." : "Enter your moving time above." } as const;
   if (!containers.every(validContainer)) return { error: "Enter a positive size for each container." } as const;
   if (!validNumbers || (humidity ?? 0) > 100 || (temperature != null && !Number.isFinite(temperature))) {
-    return { error: "Check that distances, targets, and snack amounts are positive and humidity is between 0 and 100." } as const;
+    return { error: "Check that distances and targets are positive and humidity is between 0 and 100." } as const;
   }
 
-  const advice = guidance({ minutes, effort: form.effort, temperature, humidity, fuelTarget, waterTarget });
-  return { minutes, snack, advice, packing: buildPacking(containers, advice, overrides, snack, showRefill) };
+  const packaged: Array<NonNullable<ReturnType<typeof packagedFuel>> & { id: string }> = [];
+  for (const item of form.packedItems) {
+    if (!item.product) continue;
+    const food = packagedFuel(item.product, numeric(item.servings), optionalNumber(item.carbs));
+    if (!food) return { error: "Enter a whole number of servings and positive carbs per serving for each gel or snack." } as const;
+    packaged.push({ ...food, id: item.id, name: item.product === "custom" && item.name.trim() ? item.name.trim() : food.name });
+  }
+  const packagedCarbs = packaged.reduce((sum, food) => sum + food.carbs, 0);
+  if (!Number.isFinite(packagedCarbs)) return { error: "Check the total servings and carbs for your gels and snacks." } as const;
+  const advice = guidance({ minutes, effort: form.effort, temperature, humidity, fuelTarget, waterTarget,
+    fuelAdjustment: form.fuelAdjustment, waterAdjustment: form.waterAdjustment });
+  return { minutes, packaged, packagedCarbs, advice, packing: buildPacking(containers, advice, overrides, packagedCarbs, showRefill) };
 }
 
 export type RidePlan = Exclude<ReturnType<typeof planRide>, { error: string }>;

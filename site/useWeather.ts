@@ -1,132 +1,156 @@
 import { useEffect, useRef, useState } from "react";
-import { currentLocation, findPlaces, getForecast } from "./forecast.ts";
-import type { Place } from "./forecast.ts";
+import { conditionsFor, currentLocation, findPlaces, forecastWindow, getForecast, localDateTime, suggestStart } from "./forecast.ts";
+import type { Place, PlaceSuggestion, RideConditions, SavedForecast } from "./forecast.ts";
 import { number } from "./format";
-import { readTime } from "./ride-draft";
 import type { RideFields } from "./ride-draft";
 
-export function useWeather(form: RideFields, update: (patch: Partial<RideFields>) => void) {
-  const [message, setMessage] = useState("");
-  const [place, setPlace] = useState<Place | null>(null);
-  const [places, setPlaces] = useState<Place[]>([]);
-  const [choice, setChoice] = useState("");
+const timeout = () => AbortSignal.timeout(12_000);
+
+function postalCountry() {
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (timezone.startsWith("Australia/")) return "AU";
+  if (timezone === "Pacific/Auckland" || timezone === "Pacific/Chatham") return "NZ";
+  return navigator.languages.map(language => new Intl.Locale(language).region)
+    .find(region => region && /^[A-Z]{2}$/.test(region));
+}
+
+function weatherRange(low: number, high: number, unit: string) {
+  return low === high ? `${number(low)}${unit}` : `${number(low)}–${number(high)}${unit}`;
+}
+
+export function useWeather(form: RideFields, minutes: number | null, update: (patch: Partial<RideFields>) => void,
+  saved?: SavedForecast) {
+  const [current, setCurrent] = useState<Place | null>(null);
+  const [locationMessage, setLocationMessage] = useState("");
   const [locating, setLocating] = useState(false);
-  const selected = useRef(false);
-  const forecastRequest = useRef<AbortController | null>(null);
-  const searchRequest = useRef<AbortController | null>(null);
-  const locationVersion = useRef(0);
-  const latestForm = useRef(form);
-  latestForm.current = form;
-
-  useEffect(() => () => {
-    forecastRequest.current?.abort();
-    searchRequest.current?.abort();
-    locationVersion.current += 1;
-  }, []);
-
-  function invalidate(reason: string, clearConditions = true) {
-    const hadRequest = Boolean(forecastRequest.current);
-    forecastRequest.current?.abort();
-    forecastRequest.current = null;
-    if (selected.current && clearConditions) update({ temperature: "", humidity: "" });
-    if (selected.current || hadRequest) setMessage(reason);
-    selected.current = false;
-  }
-
-  function manualEdit() {
-    invalidate("", false);
-    setMessage("Using the temperature and humidity shown below, including your edits.");
-  }
-
-  async function fetchForPlace(nextPlace: Place) {
-    const { start } = latestForm.current;
-    const minutes = readTime(latestForm.current);
-    setPlace(nextPlace);
-    if (!minutes || !start) {
-      setMessage("Enter your ride duration and start time, then get the forecast for this place.");
-      return;
-    }
-
-    invalidate("Refreshing the forecast…");
-    const request = new AbortController();
-    forecastRequest.current = request;
-    setMessage(`Looking up ${nextPlace.label}…`);
-    try {
-      const forecast = await getForecast(nextPlace, start, minutes,
-        AbortSignal.any([request.signal, AbortSignal.timeout(12000)]));
-      if (request !== forecastRequest.current) return;
-      selected.current = true;
-      update({ temperature: String(forecast.temperature), humidity: String(forecast.humidity) });
-      const from = forecast.from.replace("T", " ");
-      const until = forecast.from.slice(0, 10) === forecast.until.slice(0, 10)
-        ? forecast.until.slice(11) : forecast.until.replace("T", " ");
-      setMessage(`${nextPlace.label} · ${from} to ${until} (${forecast.timezone.replaceAll("_", " ")}). ${number(forecast.low)}–${number(forecast.high)}°C at this location. ${number(forecast.temperature)}°C and ${number(forecast.humidity)}% humidity are from the hour that feels hottest.`);
-    } catch (error) {
-      if (request !== forecastRequest.current) return;
-      const reason = error instanceof Error && error.name === "TimeoutError" ? "The weather lookup timed out." :
-        error instanceof TypeError ? "Couldn’t reach the weather service." :
-        error instanceof Error ? error.message : "The weather service could not return a forecast.";
-      setMessage(`${reason} You can enter conditions below.`);
-    } finally {
-      if (request === forecastRequest.current) forecastRequest.current = null;
-    }
-  }
+  const locationPending = useRef(false);
+  const [searchResult, setSearchResult] = useState<{ query: string; places: PlaceSuggestion[]; message: string } | null>(null);
+  const [download, setDownload] = useState<{
+    place: Place; data?: Awaited<ReturnType<typeof getForecast>>; error?: string;
+  } | null>(null);
+  const [retry, setRetry] = useState(0);
+  const place = form.locationMode === "current" ? current : form.townPlace;
+  const query = form.locationMode === "town" && !form.manualWeather && !form.townPlace ? form.town.trim() : "";
 
   async function useLocation() {
-    if (!readTime(form) || !form.start) {
-      setMessage("Enter your ride duration and start time first.");
-      return;
-    }
-    const version = ++locationVersion.current;
+    if (locationPending.current) return;
+    locationPending.current = true;
     setLocating(true);
-    setMessage("Waiting for your browser location…");
+    setLocationMessage("Waiting for your browser location…");
     try {
-      const location = await currentLocation();
-      if (version === locationVersion.current) await fetchForPlace(location);
+      setCurrent(await currentLocation());
+      setLocationMessage("");
     } catch {
-      if (version === locationVersion.current) {
-        setMessage("Current location is unavailable. Find a place or enter the weather yourself.");
-      }
+      setLocationMessage("Current location is unavailable. Choose a town or enter weather manually.");
     } finally {
-      if (version === locationVersion.current) setLocating(false);
+      locationPending.current = false;
+      setLocating(false);
     }
   }
 
-  async function search() {
-    const name = form.town.trim();
-    if (name.length < 2) {
-      setMessage("Enter a town or postcode.");
-      return;
+  useEffect(() => {
+    if (form.manualWeather || form.locationMode !== "current" || current || !navigator.permissions) return;
+    let active = true;
+    let permission: PermissionStatus | undefined;
+    function checkPermission() {
+      if (!active || !permission) return;
+      if (permission.state === "granted") void useLocation();
+      if (permission.state === "denied") {
+        setLocationMessage("Location permission is off. Choose a town or enter weather manually.");
+      }
     }
-    searchRequest.current?.abort();
+
+    void navigator.permissions.query({ name: "geolocation" }).then(status => {
+      if (!active) return;
+      permission = status;
+      permission.addEventListener("change", checkPermission);
+      checkPermission();
+    }).catch(() => { /* The browser can still request location on demand. */ });
+    return () => {
+      active = false;
+      permission?.removeEventListener("change", checkPermission);
+    };
+  }, [form.manualWeather, form.locationMode, current]);
+
+  useEffect(() => {
+    if (!place || form.manualWeather) return;
     const request = new AbortController();
-    searchRequest.current = request;
-    setPlaces([]);
-    setChoice("");
-    setMessage("Searching for places…");
-    try {
-      const results = await findPlaces(name, AbortSignal.any([request.signal, AbortSignal.timeout(12000)]));
-      if (request !== searchRequest.current) return;
-      setPlaces(results);
-      setMessage(results.length ? "Choose the place closest to your ride."
-        : "No matching place. Try a nearby town or enter the weather yourself.");
-    } catch {
-      if (request !== searchRequest.current) return;
-      setMessage("Couldn’t search for places. You can enter the weather yourself.");
-    }
+    void getForecast(place, AbortSignal.any([request.signal, timeout()])).then(data => {
+      if (!request.signal.aborted) setDownload({ place, data });
+    }).catch(error => {
+      if (request.signal.aborted) return;
+      const message = error instanceof Error && error.name === "TimeoutError" ? "The weather lookup timed out." :
+        "Forecast unavailable. Try again or enter weather manually.";
+      setDownload({ place, error: message });
+    });
+    return () => request.abort();
+  }, [place, form.manualWeather, retry]);
+
+  useEffect(() => {
+    if (query.length < 2) return;
+    const request = new AbortController();
+    const timer = setTimeout(() => {
+      void findPlaces(query, AbortSignal.any([request.signal, timeout()]), current, postalCountry()).then(places => {
+        if (request.signal.aborted) return;
+        setSearchResult({ query, places, message: places.length ? "" : "No matches. Try a different town or postcode." });
+      }).catch(() => {
+        if (request.signal.aborted) return;
+        setSearchResult({ query, places: [], message: "Place search is unavailable. Try another search or enter weather manually." });
+      });
+    }, 300);
+    return () => { clearTimeout(timer); request.abort(); };
+  }, [query, current]);
+
+  function useCurrentLocation() {
+    update({ locationMode: "current" });
+    if (!current) void useLocation();
   }
 
-  function choose(value: string) {
-    setChoice(value);
-    const nextPlace = value !== "" ? places[Number(value)] : undefined;
-    if (!nextPlace) return;
-    locationVersion.current += 1;
-    setLocating(false);
-    void fetchForPlace(nextPlace);
+  const downloaded = download?.place === place ? download : null;
+  const data = downloaded?.data;
+  const matchesLocation = place ? place.latitude.toFixed(2) === saved?.place.latitude.toFixed(2) &&
+    place.longitude.toFixed(2) === saved?.place.longitude.toFixed(2) : form.locationMode === "current";
+  const remembered = !form.manualWeather && saved?.mode === form.locationMode && matchesLocation &&
+    saved.start === form.start && saved.minutes === minutes ? saved : undefined;
+  const timezone = data?.timezone ?? place?.timezone ?? remembered?.conditions.timezone;
+  const now = new Date();
+  const today = localDateTime(now, timezone).slice(0, 10);
+  const suggestedStart = suggestStart(now, timezone, minutes ?? 0, data?.daily?.sunset);
+  const start = form.start || suggestedStart;
+  const startLabel = forecastWindow(start, start, today);
+  const visibleSearch = query === searchResult?.query ? searchResult : null;
+  const places = visibleSearch?.places ?? [];
+  let message = form.locationMode === "current" ? locationMessage :
+    visibleSearch?.message ?? (query.length >= 2 ? "Searching for places…" : "");
+  let conditions: RideConditions | null = null;
+  if (place && !form.manualWeather) {
+    message = downloaded?.error ?? (data ? "" : `Looking up ${place.label}…`);
+    if (data && minutes) {
+      try {
+        conditions = conditionsFor(data, start, minutes);
+      } catch (error) {
+        message = error instanceof Error ? error.message : "Forecast unavailable. Enter weather manually.";
+      }
+    } else if (data) {
+      message = "Set your moving time to see the forecast for the ride.";
+    }
   }
+  const hasLiveForecast = Boolean(conditions);
+  conditions ??= remembered?.conditions ?? null;
+  if (conditions) {
+    const temperature = weatherRange(conditions.low, conditions.high, " °C");
+    const humidity = weatherRange(conditions.humidityLow, conditions.humidityHigh, "% humidity");
+    message = `${hasLiveForecast ? "" : "Saved forecast · "}${forecastWindow(conditions.from, conditions.until, today)} · ${temperature} · ${humidity}`;
+  }
+  const snapshot = conditions && place && minutes ? {
+    mode: form.locationMode,
+    place: { ...place, latitude: Number(place.latitude.toFixed(2)), longitude: Number(place.longitude.toFixed(2)) },
+    minutes, start, conditions,
+  } : remembered;
 
   return {
-    message, place, places, choice, locating, invalidate, manualEdit, useLocation, search, choose,
-    refresh: () => { if (place) void fetchForPlace(place); },
+    message, place, places, conditions, timezone, suggestedStart, startLabel, locating, snapshot,
+    useCurrentLocation,
+    retry: downloaded?.error ? () => { setDownload(null); setRetry(value => value + 1); } : null,
   };
 }
