@@ -187,6 +187,9 @@ test("a phone visitor can reopen a plan, estimate moving time, get weather, adju
   await page.getByText("Fine-tune recipe", { exact: true }).click();
   assert.equal(await page.getByLabel("Finished volume").isDisabled(), true);
   await page.getByRole("button", { name: "Copy recipe" }).click();
+  await page.getByText("Recipe copied.", { exact: true }).waitFor();
+  const clipboard = await page.evaluate(() => navigator.clipboard.readText());
+  assert.match(clipboard, /^950 mL sports drink\n60 g carbs/);
   await page.getByRole("button", { name: "Use this recipe in my plan" }).click();
   await page.getByText(/950 mL to drink · 60 g of carbs/).waitFor();
   await page.getByRole("button", { name: "Save this packing plan" }).click();

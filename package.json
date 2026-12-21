@@ -12,7 +12,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "node --experimental-strip-types --test test/*.test.mjs",
-    "smoke": "node --test test/phone.smoke.mjs",
+    "smoke": "node --test test/*.smoke.mjs",
     "check": "npm run typecheck && npm test && npm run build && npm run smoke",
     "stage:sites": "node scripts/stage-sites.mjs"
   },
