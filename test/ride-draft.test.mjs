@@ -45,3 +45,15 @@ test("a plan validates container sizes and manual inputs before building packing
   assert.match(planRide({ ...draft, form: { ...draft.form, packedItems: [{ ...snack, carbs: "-1" }] } }).error,
     /positive carbs per serving/);
 });
+
+test("manual weather ranges use their upper bounds and reject reversed ranges", () => {
+  const form = { ...draft.form, temperature: "20", temperatureHigh: "30", humidity: "40", humidityHigh: "70" };
+  const plan = planRide({ ...draft, form });
+  assert.equal(plan.advice.veryHot, true);
+  for (const change of [{ temperatureHigh: "19" }, { humidityHigh: "39" }]) {
+    assert.match(planRide({ ...draft, form: { ...form, ...change } }).error, /range low to high/);
+  }
+  assert.match(planRide({ ...draft, form: { ...form, humidityHigh: "101" } }).error, /humidity is between 0 and 100/);
+  const highOnly = planRide({ ...draft, form: { ...form, temperature: "", humidity: "" } });
+  assert.equal(highOnly.advice.veryHot, true);
+});

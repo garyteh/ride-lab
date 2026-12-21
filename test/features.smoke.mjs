@@ -36,11 +36,13 @@ async function visit(t, init) {
   return page;
 }
 
-const packing = page => page.getByRole("button", { name: "Show my packing plan" });
-const manualTime = page => page.getByRole("button", { name: "Enter time manually", exact: true }).click();
+const packing = page => page.getByRole("button", { name: "Review packing plan" });
+const editRide = page => page.getByRole("button", { name: "Edit ride", exact: true }).click();
+const manualTime = page => page.getByRole("button", { name: "I know my time", exact: true }).click();
 
 test("the FTP estimate fills an editable riding time", { timeout: 20_000 }, async t => {
   const page = await visit(t);
+  await page.getByRole("button", { name: "Estimate from FTP", exact: true }).click();
   assert.equal(await page.getByRole("button", { name: /Use .* and edit/ }).count(), 0);
   await page.getByLabel("Distance").fill("60");
   await page.getByLabel("Total climbing").fill("600");
@@ -50,7 +52,7 @@ test("the FTP estimate fills an editable riding time", { timeout: 20_000 }, asyn
   assert.equal(await page.getByLabel("Ride hours").inputValue(), "2");
   assert.equal(await page.getByLabel("Ride minutes").inputValue(), "25");
   await page.getByLabel("Ride minutes").fill("45");
-  await page.getByLabel("How hard do you expect to ride?").selectOption("hard");
+  await page.getByLabel("Effort", { exact: true }).selectOption("hard");
   await packing(page).click();
   await page.getByText("For a hard ride of 2 h 45 min.").waitFor();
 });
@@ -63,9 +65,13 @@ test("a manual ride validates its kit and updates carry, refill and snack advice
   await page.getByLabel("Ride hours").fill("4");
   await page.getByRole("button", { name: "Remove bottle 2" }).click();
   await page.getByRole("button", { name: "Remove bottle 1" }).click();
+  await packing(page).click();
   await page.getByText("Add a water bottle to include gel in the plan.").waitFor();
+  await editRide(page);
   await page.getByRole("button", { name: "Remove gel flask 1" }).click();
+  await packing(page).click();
   await page.getByText("Add a container to see what to carry.").waitFor();
+  await editRide(page);
   await page.getByRole("button", { name: "Add gel flask" }).click();
   await page.getByLabel("Gel flask 1 size (mL)").waitFor();
   await page.getByRole("button", { name: "Remove gel flask 1" }).click();
@@ -75,36 +81,40 @@ test("a manual ride validates its kit and updates carry, refill and snack advice
   await page.getByRole("alert").getByText(/Enter a positive size/).waitFor();
   await size.fill("750");
   await page.getByRole("button", { name: "Enter weather manually" }).click();
-  await page.getByLabel("Temperature").fill("20");
-  await page.getByLabel("Humidity").fill("101");
+  await page.getByLabel("Low temperature").fill("20");
+  await page.getByLabel("Low humidity").fill("101");
   await page.getByRole("alert").getByText(/humidity is between 0 and 100/).waitFor();
-  await page.getByLabel("Humidity").fill("55");
+  await page.getByLabel("Low humidity").fill("55");
+  await packing(page).click();
   await page.getByText(/Carry about 1,250 mL more/).waitFor();
   assert.equal(await page.getByRole("heading", { name: "Refill alternative" }).count(), 0);
   await page.getByRole("button", { name: "Show a refill alternative" }).click();
   await page.getByText(/Pre-weigh one portion/).waitFor();
   await page.getByText(/One refill still leaves 500 mL/).waitFor();
   await page.getByRole("button", { name: "Mix the refill · 750 mL" }).click();
-  await page.getByRole("heading", { name: "Recipe bench" }).waitFor();
+  await page.getByRole("heading", { name: "Make a mix" }).waitFor();
   await page.getByRole("radio", { name: /Stronger/ }).check();
   await page.getByRole("button", { name: "Use this recipe in my plan" }).click();
   await page.getByText("For a water-only stop, use the same refill volume in plain water. The plan then has 60 g less fuel than the sachet option.").waitFor();
   await page.getByRole("button", { name: "Add 180 g from food" }).click();
   assert.equal(await page.getByLabel("Carbs per serving").inputValue(), "180");
+  await packing(page).click();
   await page.getByText("180 g of carbs · 0 mL of drinking fluid").waitFor();
   assert.equal(await page.getByText("Dry mix sachet", { exact: false }).count(), 0);
+  await editRide(page);
   await size.fill("700");
-  await page.getByText("Mix and pack 700 mL. Plan to use 700 mL to drink · 42 g of carbs.", { exact: true }).waitFor();
+  await packing(page).click();
+  await page.getByText("Pack 700 mL · Drink 700 mL · 42 g of carbs", { exact: true }).waitFor();
 });
 
 test("a linked gel recipe updates planned doses only when applied", { timeout: 20_000 }, async t => {
   const page = await visit(t);
   await manualTime(page);
   await page.getByLabel("Ride hours").fill("1");
-  await page.getByLabel("How hard do you expect to ride?").selectOption("hard");
+  await page.getByLabel("Effort", { exact: true }).selectOption("hard");
   await page.getByRole("button", { name: "Enter weather manually" }).click();
-  await page.getByLabel("Temperature").fill("32");
-  await page.getByLabel("Humidity").fill("70");
+  await page.getByLabel("Low temperature").fill("32");
+  await page.getByLabel("Low humidity").fill("70");
   await packing(page).click();
   const edit = page.getByRole("button", { name: "Mix this gel · 150 mL" });
   await page.getByText(/1 × 25 mL doses · 15 g of carbs/).waitFor();
@@ -119,8 +129,8 @@ test("a linked gel recipe updates planned doses only when applied", { timeout: 2
   await page.getByLabel("Dose size").fill("30");
   await page.getByRole("button", { name: "Use this recipe in my plan" }).click();
   await page.getByText(/1 × 30 mL doses · 18 g of carbs/).waitFor();
-  const intake = await page.getByText(/Planned intake/).innerText();
-  assert.match(intake, /18 g of carbs\s+· 700 mL of drink and water/);
+  const intake = page.getByLabel("Planned intake");
+  assert.match(await intake.innerText(), /Planned fluids\s+700 mL\s+Planned carbs\s+18 g/);
 });
 
 test("the recipe bench supports custom mixes, sodium forms and clipboard fallback", { timeout: 20_000 }, async t => {
@@ -215,17 +225,29 @@ test("approved browser location can retry a forecast and recover with manual wea
   await page.getByLabel("Ride start time").fill("2026-01-03T09:00");
   await page.getByText("That ride time is outside the available forecast. Enter conditions manually.").waitFor();
   await page.getByRole("button", { name: "Enter weather manually" }).click();
-  await page.getByLabel("Temperature").fill("19");
-  await page.getByLabel("Humidity").fill("45");
+  await page.getByLabel("Low temperature").fill("19");
+  await page.getByLabel("High temperature").fill("24");
+  await page.getByLabel("Low humidity").fill("45");
+  await page.getByLabel("High humidity").fill("55");
   await page.getByLabel("Ride start time").fill("2026-01-03T10:00");
-  assert.equal(await page.getByLabel("Temperature").inputValue(), "19");
-  assert.equal(await page.getByLabel("Humidity").inputValue(), "45");
+  assert.equal(await page.getByLabel("Low temperature").inputValue(), "19");
+  assert.equal(await page.getByLabel("Low humidity").inputValue(), "45");
+  assert.equal(await page.getByLabel("High temperature").inputValue(), "24");
+  assert.equal(await page.getByLabel("High humidity").inputValue(), "55");
+  const upperTemperature = page.getByRole("slider", { name: "Upper temperature bound" });
+  await upperTemperature.press("ArrowRight");
+  assert.equal(await page.getByLabel("High temperature").inputValue(), "25");
+  const lowerHumidity = page.getByRole("slider", { name: "Lower humidity bound" });
+  await lowerHumidity.press("End");
+  assert.equal(await page.getByLabel("Low humidity").inputValue(), "55");
+  assert.equal(await page.getByLabel("High humidity").inputValue(), "55");
   await packing(page).click();
+  await page.getByText("Starting targets and assumptions", { exact: true }).click();
   await page.getByText(/uses the cooler ride conditions/).waitFor();
 
+  await editRide(page);
   await page.getByRole("button", { name: "Use a forecast" }).click();
-  await page.getByRole("button", { name: "Town or postcode", exact: true }).click();
-  const town = page.getByRole("searchbox", { name: "Town or postcode" });
+  const town = page.getByRole("combobox", { name: "Town or postcode" });
   await page.route("https://geocoding-api.open-meteo.com/**", route => route.fulfill({ json: {} }), { times: 1 });
   await town.fill("Example Town");
   await page.getByText(/No matches/).waitFor();
@@ -242,11 +264,13 @@ test("the current draft and explicitly saved plan reopen independently", { timeo
   await packing(page).click();
   await page.getByRole("button", { name: "Save this packing plan" }).click();
   await page.getByText("Packing plan saved in this browser.").waitFor();
+  await editRide(page);
   await page.getByLabel("Ride hours").fill("3");
   await page.reload();
   assert.equal(await page.getByLabel("Ride hours").inputValue(), "3");
   await page.getByRole("button", { name: "Open saved packing plan" }).click();
   await page.getByText("For a steady ride of 2 h.").waitFor();
+  await editRide(page);
   assert.equal(await page.getByLabel("Ride hours").inputValue(), "2");
 });
 
@@ -261,6 +285,7 @@ test("a plan remains usable with browser storage blocked", { timeout: 20_000 }, 
   await packing(page).click();
   await page.getByRole("button", { name: "Save this packing plan" }).click();
   await page.getByText(/Browser storage is unavailable/).waitFor();
+  await editRide(page);
   await page.getByLabel("Ride minutes").fill("40");
   await page.getByRole("button", { name: "Open saved packing plan" }).click();
   await page.getByText("For a steady ride of 30 min.").waitFor();
