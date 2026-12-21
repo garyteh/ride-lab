@@ -24,18 +24,18 @@ Open the local address printed by Vite. To verify the project, run `npm run chec
 | Recipe and packing calculations | `site/mix.ts`, `site/guide-model.ts` |
 | Forecast lookup and manual fallback | `site/WeatherFields.tsx`, `site/forecast.ts`, `site/useWeather.ts` |
 
-Work on local `main` and commit when the owner asks. [AGENTS.md](AGENTS.md) describes the test-first workflow for calculator changes.
+Start each task in a fresh worktree on a short-lived branch from local `main`. Follow [AGENTS.md](AGENTS.md) for local review, merge, cleanup, and test-first guidance.
 
 ## Publish through ChatGPT Sites
 
-Prepare the source in a new, separate directory. The staging command uses a file allowlist, so review and update it when adding another public tool.
+Prepare the source in a new, separate directory. Review the staging allowlist when adding public source files, assets, or tests.
 
 ```sh
 ride_lab_release="$(mktemp -d)"
 npm run stage:sites -- "$ride_lab_release/source"
 ```
 
-Review that copy before sending any files to Sites. The source tree includes code, assets, the lockfile, and synthetic checks. The local research report and Git history stay in Ride Lab.
+From the staged directory, install dependencies with `npm ci` and run `npm run check`. Review the staged source and built `dist/` before sending files to Sites. The allowlist includes code, assets, the lockfile, and synthetic checks. The local research report and Git history stay in Ride Lab.
 
 For a first release, use the ChatGPT Sites workflow from the staged source and set its hosting manifest to the returned project ID and static directory `dist`. For later releases, open the existing Site's dedicated source checkout with the Sites workflow. Apply the reviewed public files there, delete any obsolete public files deliberately, and preserve its hosting manifest and project ID. Sites can commit and sync its dedicated source repository during publication. Your local `main` has its own commit workflow.
 
