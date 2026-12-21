@@ -12,7 +12,7 @@ npx playwright install chromium
 npm run dev
 ```
 
-Open the local address printed by Vite. To verify the project, run `npm run check`. It checks TypeScript, tests the calculators, builds `dist/`, and takes a phone-sized browser through reopening a saved ride, choosing weather, editing a recipe, and saving. The browser check uses a synthetic ride and mocked weather.
+Open the local address printed by Vite. To verify the project, run `npm run check`. It checks TypeScript, runs calculator and ride validation tests, builds `dist/`, and exercises the production build in Chromium. The phone smoke test takes a visitor through reopening a saved ride, choosing weather, editing a recipe, and saving. The feature scenarios also cover manual planning, refills, snacks, recipe options, weather recovery, and browser storage. All browser tests use synthetic rides and mocked weather.
 
 ## Where to make changes
 

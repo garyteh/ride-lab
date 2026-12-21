@@ -24,6 +24,8 @@ const files = [
   "site/ride-draft.ts",
   "site/useWeather.ts",
   "test/calculators.test.mjs",
+  "test/ride-draft.test.mjs",
+  "test/features.smoke.mjs",
   "test/phone.smoke.mjs",
 ];
 
