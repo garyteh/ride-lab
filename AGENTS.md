@@ -1,22 +1,26 @@
-# Ride Lab
+# Repository Guidelines
 
-Ride Lab is a public website for cycling productivity tools, hosted with ChatGPT Sites. Fuel Lab is the current tool. Visitors can plan rides and make recipes from an open link. Saved plans stay in the visitor's browser.
+Ride Lab hosts public cycling tools on ChatGPT Sites. Fuel Lab plans rides and calculates recipes. Drafts and saved plans stay in the visitor's browser.
 
-## Working here
+## Worktrees and merges
 
-- Develop on the local `main` branch. The owner requests each commit. Ask before creating a GitHub repository or publishing or changing the audience of a Site.
-- Run `npm run dev` to preview. Run `npm run check` for TypeScript, calculator tests, a production build, and the phone browser smoke test. Setup and release instructions are in [README.md](README.md).
-- Use React and TypeScript for the UI, Vite for the static build, and plain CSS. Keep calculator logic independent of React, the DOM, and network calls. Keep the preview and tests runnable on a clean checkout.
-- For calculator changes, write a focused test and run it against the current implementation. Confirm the intended assertion fails before changing production code. Run the focused test again, then the full check. For behavior-preserving migrations, capture existing behavior with passing characterization tests first.
-- Exercise user-facing changes in the browser. Keep the phone smoke test focused on a complete visitor task, with synthetic rides and mocked weather. Verify live integration behavior separately when changing an integration.
+- Start each task in a fresh worktree on a short-lived branch from local `main`. If Codex already opened a fresh worktree for the task, create the branch there. Keep design and implementation for that task in the same worktree.
+- Commit when the owner requests it. Share the diff summary and verification for local review. Merge into `main` when the owner asks.
+- Before merging, review against current `main` and check its worktree for pending changes. Verify the merge and preserve any remaining work. Hand off active sessions before removing the task worktree and deleting its branch from a surviving checkout.
 
-## Fuel Lab
+## Code and checks
 
-- Preserve the ride-first flow, editable pace estimate, manual weather fallback, optional fine-tuning, and carry-water-first packing advice unless the owner changes the requirements.
-- Keep packed volume and planned intake distinct. Gel contributes carbs and adds zero to drinking fluid. Include snack carbs when the visitor selects them.
-- Preserve the `fuel-lab-guided-v1` storage format or support reading existing drafts and saved plans during an intentional migration. Reuse the same public origin for Site updates so browsers can open existing plans.
+- `site/` contains the React and TypeScript UI, plain CSS, and assets. Keep calculators in `mix.ts` and `guide-model.ts` independent of React, the DOM, and network calls.
+- Follow [README.md](README.md) for clean-checkout setup. Run `npm run dev` to preview and `npm run check` for TypeScript, Node unit tests, the Vite build, and Playwright phone and feature checks. Tests live in `test/`.
+- For calculator changes, run a focused test and observe the intended assertion fail before editing production code. Rerun it, then run the full check. For behavior-preserving migrations, start with passing characterization tests.
+- Exercise UI changes in the browser. Keep the phone smoke test focused on a complete visitor task. Use synthetic rides and mocked weather in automated browser checks. Verify live integration behavior separately when an integration changes.
 
-## Sharing
+## Fuel Lab behavior
 
-- Keep the original `diy-endurance-mix-report.md` in this local repository. Use general published sources and synthetic rides in public files, tests, and external AI tools.
-- Use the release staging command in the README to prepare a separate, reviewed source tree for Sites. Review the staged source and built files before uploading. Keep this repository's Git history local because it includes the original report.
+- Preserve ride-first planning, the editable FTP-based moving-time estimate, manual weather fallback, optional fine-tuning, and carry-water-first advice. Distinguish packed volume from planned intake. Gel adds carbs and zero drinking fluid. Count selected snacks.
+- Preserve `fuel-lab-guided-v1` compatibility and test storage changes with a pre-change draft and saved plan. Keep the public origin when updating the Site.
+
+## Release and privacy
+
+- Keep the original `diy-endurance-mix-report.md` and Git history local. Use published sources and synthetic rides in public files, tests, and external AI tools.
+- Use the README's release procedure to stage, check, and review the public source and build. Ask before creating a GitHub repository, publishing, or changing the Site audience.
