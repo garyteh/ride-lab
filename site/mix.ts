@@ -1,6 +1,7 @@
 export type MixKind = "drink" | "gel";
 export type Ratio = "standard" | "fructose" | "sugar";
-export type Citrate = "unknown" | "dihydrate" | "anhydrous";
+export type Citrate = "unknown" | "dihydrate" | "anhydrous" | "label";
+export type SodiumIngredient = "none" | "salt" | "citrate";
 export type MixMode = "percent" | "grams";
 
 interface MixInput {
@@ -10,7 +11,9 @@ interface MixInput {
   ratio: Ratio;
   mode?: MixMode;
   sodiumRate?: string | number;
+  sodiumIngredient?: SodiumIngredient;
   citrate?: Citrate;
+  citrateMgPerGram?: string | number;
   dose?: string | number;
 }
 
@@ -29,7 +32,9 @@ export function recipeFor(input: MixInput) {
   const amount = numeric(input.amount);
   const gel = input.kind === "gel";
   const dose = gel ? numeric(input.dose) : null;
-  const sodiumRate = gel ? 0 : numeric(input.sodiumRate);
+  const requestedSodium = numeric(input.sodiumRate ?? 0);
+  const sodiumIngredient = gel ? "none" : input.sodiumIngredient ?? (requestedSodium === 0 ? "none" : "citrate");
+  const sodiumRate = sodiumIngredient === "none" ? 0 : requestedSodium;
   const sugarFraction = sugarShare[input.ratio];
   if (!(volume > 0) || !Number.isFinite(amount) || !Number.isFinite(sodiumRate) ||
       sugarFraction == null || (gel && (!(dose != null && dose > 0) || dose > volume))) return null;
@@ -41,12 +46,17 @@ export function recipeFor(input: MixInput) {
   if (![carbs, concentration, sodium, doseCarbs ?? 0].every(Number.isFinite)) return null;
 
   const sugar = carbs * sugarFraction;
-  const mgPerGram = input.citrate && input.citrate !== "unknown" ? sodiumContent[input.citrate] : null;
+  const labelValue = numeric(input.citrateMgPerGram);
+  const citrateMgPerGram = input.citrate === "label" && labelValue > 0 && labelValue <= 1000 ? labelValue : null;
+  const citrateContent = input.citrate === "dihydrate" || input.citrate === "anhydrous" ? sodiumContent[input.citrate] : citrateMgPerGram;
+  const citrateWeight = sodiumIngredient === "citrate" && citrateContent ? sodium / citrateContent : null;
+  const citrateGrams = citrateWeight != null && Number.isFinite(citrateWeight) ? citrateWeight : null;
+  const ingredientGrams = sodiumIngredient === "salt" ? sodium / 393.4 : citrateGrams;
   return {
     kind: input.kind, volume, ratio: input.ratio, carbs, concentration, sugar,
     maltodextrin: carbs - sugar, sodiumRate, sodium, dose, doseCarbs,
-    citrate: gel ? null : input.citrate,
-    citrateGrams: gel ? null : mgPerGram ? sodium / mgPerGram : null,
+    sodiumIngredient, ingredientGrams, citrateMgPerGram,
+    citrate: gel ? null : input.citrate, citrateGrams,
   };
 }
 

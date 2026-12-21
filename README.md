@@ -1,6 +1,6 @@
 # Ride Lab
 
-Cycling productivity tools for the web. Fuel Lab helps riders plan what to pack and calculate DIY gels and sports drinks. It runs in the browser, saves one packing plan locally, and can look up weather from Open-Meteo when the rider chooses. Manual weather entry works independently of the forecast service.
+Cycling productivity tools for the web. Fuel Lab estimates moving time from FTP and helps riders plan what to pack and mix. It uses Open-Meteo for the ride forecast once location is available and saves one plan in the browser. Manual time and weather entry remain available.
 
 ## Run it locally
 
@@ -19,10 +19,10 @@ Open the local address printed by Vite. To verify the project, run `npm run chec
 | Area | Files |
 | --- | --- |
 | Tool navigation and layout | `site/App.tsx`, `site/styles.css` |
-| Ride planner and saved plans | `site/RidePlanner.tsx`, `site/ride-draft.ts`, `site/PackingResults.tsx` |
+| Ride planner and saved plans | `site/RidePlanner.tsx`, `site/ride-draft.ts`, `site/PackingOptions.tsx`, `site/PackingResults.tsx` |
 | Recipe bench | `site/RecipeBench.tsx` |
 | Recipe and packing calculations | `site/mix.ts`, `site/guide-model.ts` |
-| Forecast lookup and manual fallback | `site/forecast.ts`, `site/useWeather.ts` |
+| Forecast lookup and manual fallback | `site/WeatherFields.tsx`, `site/forecast.ts`, `site/useWeather.ts` |
 
 Work on local `main` and commit when the owner asks. [AGENTS.md](AGENTS.md) describes the test-first workflow for calculator changes.
 

@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { conditionsFor } from "../site/forecast.ts";
-import { buildPacking, estimateMinutes, guidance } from "../site/guide-model.ts";
+import * as forecast from "../site/forecast.ts";
+import * as model from "../site/guide-model.ts";
 import { recipeFor } from "../site/mix.ts";
+import { estimateFor, planRide } from "../site/ride-draft.ts";
+const { conditionsFor } = forecast;
+const { buildPacking, estimateMinutes, guidance } = model;
 
 test("a 150 mL flask yields six 15 g doses", () => {
   const gel = recipeFor({ kind: "gel", volume: 150, amount: 90, ratio: "standard", dose: 25 });
@@ -19,9 +22,135 @@ test("an 8% drink keeps sodium and citrate powder separate", () => {
   assert.equal(recipeFor({ ...input, citrate: "unknown" }).citrateGrams, null);
 });
 
-test("ride time stays editable and is estimated from a valid pace range", () => {
-  assert.deepEqual(estimateMinutes(60, 20, 30), { low: 120, high: 180, middle: 150 });
-  assert.equal(estimateMinutes(60, 30, 20), null);
+test("the same sodium target needs different weights of salt and citrate", () => {
+  const input = { kind: "drink", volume: 750, amount: 45, mode: "grams", ratio: "standard", sodiumRate: 500 };
+  const salt = recipeFor({ ...input, sodiumIngredient: "salt" });
+  assert.ok(salt.ingredientGrams > 0.95 && salt.ingredientGrams < 0.96);
+  assert.equal(salt.sodium, 375);
+  const verified = recipeFor({ ...input, sodiumIngredient: "citrate", citrate: "dihydrate" });
+  assert.ok(verified.ingredientGrams > 1.59 && verified.ingredientGrams < 1.60);
+  assert.equal(recipeFor({ ...input, sodiumIngredient: "citrate", citrate: "unknown" }).ingredientGrams, null);
+  assert.equal(recipeFor({ ...input, sodiumIngredient: "citrate", citrate: "label", citrateMgPerGram: 250 }).ingredientGrams, 1.5);
+  assert.equal(recipeFor({ ...input, sodiumIngredient: "none" }).sodium, 0);
+});
+
+test("plain-language adjustments change ride totals while exact targets take precedence", () => {
+  const input = { minutes: 120, effort: "steady", temperature: 20, humidity: 50, fuelTarget: null, waterTarget: null };
+  const normal = guidance(input);
+  const adjusted = guidance({ ...input, fuelAdjustment: "less", waterAdjustment: "more" });
+  assert.ok(adjusted.carbs < normal.carbs);
+  assert.ok(adjusted.fluid > normal.fluid);
+  assert.equal(guidance({ ...input, fuelAdjustment: "less", fuelTarget: 70 }).carbs, 140);
+  assert.equal(guidance({ ...input, waterAdjustment: "more", waterTarget: 600 }).fluid, 1200);
+});
+
+test("two Maurten Gel 100s add 50 g of carbs and no drinking fluid", () => {
+  assert.equal(typeof model.packagedFuel, "function", "the planner needs a packaged-fuel calculation");
+  const gel = model.packagedFuel("maurten-100", 2, null);
+  assert.equal(gel.carbs, 50);
+  assert.equal(gel.fluid, 0);
+  assert.equal(model.packagedFuel("", 2, null), null);
+  assert.equal(model.packagedFuel("custom", 2, 15).carbs, 30);
+  assert.equal(model.packagedFuel("maurten-100", 1.5, null), null);
+});
+
+test("a ride can include multiple packaged gels and custom snacks without changing drinking fluid", () => {
+  const draft = {
+    form: { timeMode: "manual", hours: "2", minutes: "", effort: "steady", distance: "", climbing: "",
+      fuelTarget: "", waterTarget: "", snack: "", packedItems: [] },
+    containers: [{ id: "bottle", kind: "drink", volume: 750 }], overrides: {}, showRefill: false,
+  };
+  const baseline = planRide(draft);
+  const packedItems = [
+    { id: "a", product: "maurten-100", servings: "2", carbs: "", name: "" },
+    { id: "b", product: "sis-go", servings: "1", carbs: "", name: "" },
+    { id: "c", product: "custom", servings: "2", carbs: "15", name: "Date bar" },
+  ];
+  const withFood = planRide({ ...draft, form: { ...draft.form, packedItems } });
+  assert.equal(withFood.packagedCarbs, 102);
+  assert.equal(withFood.packaged[2].name, "Date bar");
+  assert.equal(withFood.packing.carry.fluid, baseline.packing.carry.fluid);
+  const withoutSnack = planRide({ ...draft, form: { ...draft.form, packedItems: packedItems.slice(0, 2) } });
+  assert.equal(withoutSnack.packagedCarbs, 72);
+});
+
+test("place lookup ranks matching city names by published cycling routes across countries", async t => {
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async url => {
+    calls.push(new URL(url));
+    return Response.json({ results: [
+      { id: 6354908, name: "Sydney", country: "Canada", latitude: 46.14, longitude: -60.19 },
+      { id: 2154855, name: "North Sydney", country: "Australia", latitude: -33.84, longitude: 151.21 },
+      { id: 2147714, name: "Sydney", country: "Australia", latitude: -33.87, longitude: 151.21 },
+    ] });
+  });
+  const places = await forecast.findPlaces("Sydney", new AbortController().signal);
+  assert.deepEqual(places.map(place => place.label), ["Sydney, Australia", "Sydney, Canada", "North Sydney, Australia"]);
+  assert.ok(places[0].cyclingRoutes > places[1].cyclingRoutes);
+  assert.equal(calls[0].searchParams.has("countryCode"), false);
+});
+
+test("a regional postcode lookup can find Sydney where the global geocoder has no Australian match", async t => {
+  t.mock.method(globalThis, "fetch", async url => {
+    if (new URL(url).hostname === "api.zippopotam.us") {
+      return Response.json({ country: "Australia", places: [
+        { "place name": "The Rocks", state: "New South Wales", latitude: "-33.86", longitude: "151.20" },
+        { "place name": "Sydney", state: "New South Wales", latitude: "-33.87", longitude: "151.21" },
+      ] });
+    }
+    return Response.json({ results: [{ id: 2803138, name: "Antwerp", country: "Belgium", latitude: 51.22, longitude: 4.4 }] });
+  });
+  const places = await forecast.findPlaces("2000", new AbortController().signal, null, "AU");
+  assert.deepEqual(places.map(place => place.label), ["Sydney, New South Wales, Australia", "The Rocks, New South Wales, Australia"]);
+});
+
+const testRide = { distanceKm: 60, ascentM: 600, effort: "steady", ftp: 240, ftpUnit: "watts", riderKg: 75 };
+
+test("FTP estimates agree in watts and W/kg for the same rider", () => {
+  const watts = estimateMinutes(testRide);
+  assert.ok(watts, "a 60 km ride with a valid FTP should have a moving-time estimate");
+  assert.deepEqual(estimateMinutes({ ...testRide, ftp: 3.2, ftpUnit: "wattsPerKg" }), watts);
+  assert.deepEqual(estimateMinutes({ ...testRide, riderKg: null }), watts);
+  assert.ok(estimateMinutes({ ...testRide, riderKg: 95 }).middle > watts.middle);
+});
+
+test("switching to watts can estimate even if the hidden rider weight is invalid", () => {
+  const form = { distance: "60", climbing: "600", effort: "steady", ftpWatts: "240", ftpWattsPerKg: "4", riderKg: "0" };
+  assert.ok(estimateFor({ ...form, ftpUnit: "watts" }));
+  assert.equal(estimateFor({ ...form, ftpUnit: "wattsPerKg" }), null);
+  assert.deepEqual(estimateFor({ ...form, ftpUnit: "watts", riderKg: "60" }),
+    estimateFor({ ...form, ftpUnit: "wattsPerKg", riderKg: "60" }));
+});
+
+test("FTP time estimates increase from flat to rolling to hilly and at easier efforts", () => {
+  const flat = estimateMinutes({ ...testRide, ascentM: 0 });
+  const rolling = estimateMinutes(testRide);
+  const hilly = estimateMinutes({ ...testRide, ascentM: 1200 });
+  assert.ok(flat && rolling && hilly, "all three example routes should have an estimate");
+  assert.ok(flat.low >= 95 && flat.high <= 135);
+  assert.ok(rolling.low >= 115 && rolling.high <= 175);
+  assert.ok(hilly.low >= 145 && hilly.high <= 220);
+  for (const estimate of [flat, rolling, hilly]) {
+    assert.ok(estimate.low < estimate.middle && estimate.middle < estimate.high);
+    assert.equal(estimate.low % 5, 0);
+    assert.equal(estimate.high % 5, 0);
+  }
+  assert.ok(flat.middle < rolling.middle && rolling.middle < hilly.middle);
+  assert.ok(estimateMinutes({ ...testRide, effort: "easy" }).middle > rolling.middle);
+  assert.ok(estimateMinutes({ ...testRide, effort: "hard" }).middle < rolling.middle);
+  assert.ok(estimateMinutes({ ...testRide, ftp: 300 }).middle < rolling.middle);
+});
+
+test("FTP estimates require usable inputs and handle a short ride", () => {
+  for (const invalid of [
+    { distanceKm: 0 }, { ascentM: -1 }, { ascentM: 60_001 }, { ftp: 0 }, { ftp: Infinity },
+    { riderKg: -1 }, { ftp: 3.2, ftpUnit: "wattsPerKg", riderKg: null },
+  ]) {
+    assert.equal(estimateMinutes({ ...testRide, ...invalid }), null);
+  }
+  const short = estimateMinutes({ ...testRide, distanceKm: 1, ascentM: 0 });
+  assert.ok(short && short.low >= 1 && short.high <= 4);
+  assert.ok(short.low <= short.middle && short.middle <= short.high);
 });
 
 test("hot weather suggests extra water and never counts gel as fluid", () => {
@@ -56,6 +185,17 @@ test("a forecast uses the hour with the highest apparent temperature across midn
   const forecast = conditionsFor(data, "2026-01-01T23:30", 60);
   assert.equal(forecast.temperature, 27);
   assert.equal(forecast.humidity, 80);
+  assert.deepEqual([forecast.humidityLow, forecast.humidityHigh], [50, 80]);
   assert.equal(forecast.until, "2026-01-02T00:30");
   assert.throws(() => conditionsFor(data, "2026-01-01T23:30", 120), /cover the whole ride/);
+});
+
+test("start suggestions follow the ride time zone and leave daylight for an afternoon ride", () => {
+  assert.equal(typeof forecast.suggestStart, "function", "start suggestions need the forecast location's clock");
+  const suggest = (iso, minutes = 0, sunset = []) => forecast.suggestStart(new Date(iso), "Australia/Sydney", minutes, sunset);
+  assert.equal(suggest("2026-06-01T20:30:00Z"), "2026-06-02T10:00");
+  assert.equal(suggest("2026-06-02T02:00:00Z"), "2026-06-02T17:00");
+  const dusk = Date.parse("2026-06-02T06:50:00Z") / 1000;
+  assert.equal(suggest("2026-06-02T02:00:00Z", 60, [dusk]), "2026-06-02T15:45");
+  assert.equal(suggest("2026-06-02T12:00:00Z"), "2026-06-03T05:00");
 });
