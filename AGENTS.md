@@ -10,15 +10,15 @@ Ride Lab hosts public cycling tools on ChatGPT Sites. Fuel Lab plans rides and c
 
 ## Code and checks
 
-- `site/` contains the React and TypeScript UI, plain CSS, and assets. Keep calculators in `mix.ts` and `guide-model.ts` independent of React, the DOM, and network calls.
+- `site/` contains the React and TypeScript UI, plain CSS, and assets. Keep calculators in `mix.ts`, `guide-model.ts`, and `ride-packing.ts` independent of React, the DOM, and network calls.
 - Follow [README.md](README.md) for clean-checkout setup. Run `npm run dev` to preview and `npm run check` for TypeScript, Node unit tests, the Vite build, and Playwright phone and feature checks. Tests live in `test/`.
 - For calculator changes, run a focused test and observe the intended assertion fail before editing production code. Rerun it, then run the full check. For behavior-preserving migrations, start with passing characterization tests.
-- For UI changes, follow [the Ride Lab UI design standard](docs/ui-style.md). Reuse shared controls and tokens, and check the affected patterns at phone and desktop widths.
+- For UI changes, follow [the Ride Lab UI/UX design standard](docs/ui-style.md). Reuse shared controls and tokens, and check the affected patterns at phone and desktop widths. Record accepted journey and shared control decisions in the guide when they change.
 - Exercise UI changes in the browser. Keep the phone smoke test focused on a complete visitor task. Use synthetic rides and mocked weather in automated browser checks. Verify live integration behavior separately when an integration changes.
 
 ## Fuel Lab behavior
 
-- Preserve ride-first planning, the editable FTP-based moving-time estimate, manual weather fallback, optional fine-tuning, and carry-water-first advice. Distinguish packed volume from planned intake. Gel adds carbs and zero drinking fluid. Count selected snacks.
+- Preserve **Ride details → Build your pack → Ride summary**, with live targets and packing together. Preserve the editable FTP-based moving-time estimate, manual weather fallback, optional fine-tuning, and carry-water-first advice. Distinguish packed volume from planned intake. Gel adds carbs and zero drinking fluid. Count selected snacks.
 - Preserve `fuel-lab-guided-v1` compatibility and test storage changes with a pre-change draft and saved plan. Keep the public origin when updating the Site.
 
 ## Release and privacy
