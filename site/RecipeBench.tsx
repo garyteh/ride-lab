@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
-import type { RecipeEdit } from "./App";
 import { number } from "./format";
 import { numeric, ratioLabels, recipeFor } from "./mix.ts";
 import type { Citrate, MixKind, MixMode, Ratio, Recipe, SodiumIngredient } from "./mix.ts";
@@ -32,20 +31,6 @@ const initialForm: RecipeForm = {
 
 function presetCarbs(gel: boolean, volume: number, level: FuelLevel) {
   return gel ? volume * (level === "light" ? 0.4 : 0.6) : volume * fuelLevels[level] / 100;
-}
-
-function formFromRecipe(recipe: Recipe): RecipeForm {
-  const gel = recipe.kind === "gel";
-  const preset = gel && recipe.volume === 150 ? "150" :
-    !gel && recipe.volume === 750 ? "750" :
-    !gel && recipe.volume === 950 ? "950" : "custom";
-  return {
-    preset, kind: recipe.kind, mode: "percent", volume: String(recipe.volume),
-    amount: String(gel ? recipe.carbs : recipe.concentration), ratio: recipe.ratio,
-    sodiumIngredient: recipe.sodiumIngredient ?? (recipe.sodium > 0 ? "citrate" : "none"),
-    sodiumRate: String(recipe.sodiumRate || 500), citrate: recipe.citrate ?? "unknown",
-    citrateMgPerGram: String(recipe.citrateMgPerGram ?? ""), dose: String(recipe.dose ?? 25),
-  };
 }
 
 function recipeName(recipe: Recipe) {
@@ -96,9 +81,21 @@ function recipeText(recipe: Recipe) {
     ...ingredients, citrateInstruction(recipe), "", ...mixingSteps(recipe)].filter(Boolean).join("\n");
 }
 
+export function RecipeIngredients({ recipe }: { recipe: Recipe }) {
+  const hint = citrateInstruction(recipe);
+  return <>
+    <dl className="ingredients">{ingredientRows(recipe).map(([label, value]) =>
+      <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+    {hint && <p className="microcopy">{hint}</p>}
+  </>;
+}
+
+export function RecipeDirections({ recipe }: { recipe: Recipe }) {
+  return <ol>{mixingSteps(recipe).map(step => <li key={step}>{step}</li>)}</ol>;
+}
+
 function RecipeOutput({ recipe }: { recipe: Recipe | null }) {
   const gel = recipe?.kind === "gel";
-  const hint = recipe && citrateInstruction(recipe);
   return (
     <>
       <header className="result-header">
@@ -108,33 +105,22 @@ function RecipeOutput({ recipe }: { recipe: Recipe | null }) {
       {recipe ? <div className="result-body result-stack" id="recipe-output">
         {gel && <p>{number(recipe.doseCarbs ?? 0, 2)} g carbs per {number(recipe.dose ?? 0)} mL dose</p>}
         {!gel && recipe.sodium > 0 && <p>{number(recipe.sodium)} mg sodium target per bottle</p>}
-        <dl className="ingredients">{ingredientRows(recipe).map(([label, value]) =>
-          <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-        {hint && <p className="microcopy">{hint}</p>}
+        <RecipeIngredients recipe={recipe} />
         <div className="mix-steps">
           <h3>How to mix</h3>
-          <ol>{mixingSteps(recipe).map(step => <li key={step}>{step}</li>)}</ol>
+          <RecipeDirections recipe={recipe} />
         </div>
       </div> : <p id="recipe-output" className="result-body muted">Enter valid mix settings to see your recipe.</p>}
     </>
   );
 }
 
-interface BenchProps {
-  hidden: boolean;
-  edit: RecipeEdit | null;
-  onApply: (recipe: Recipe) => void;
-  onBack: () => void;
-}
-
-export function RecipeBench({ hidden, edit, onApply, onBack }: BenchProps) {
+export function RecipeBench() {
   const [form, setForm] = useState(initialForm);
   const [feedback, setFeedback] = useState("");
   const [fallback, setFallback] = useState("");
-  const details = useRef<HTMLDetailsElement>(null);
   const copyInput = useRef<HTMLTextAreaElement>(null);
   const clipboardVersion = useRef(0);
-  const linked = Boolean(edit);
   const gel = form.kind === "gel";
   const hasSodium = !gel && form.sodiumIngredient !== "none";
   const volume = numeric(form.volume);
@@ -151,13 +137,6 @@ export function RecipeBench({ hidden, edit, onApply, onBack }: BenchProps) {
     setFeedback("");
     setFallback("");
   }
-
-  useLayoutEffect(() => {
-    if (!edit) return;
-    setForm(formFromRecipe(edit.recipe));
-    clearCopy();
-    if (details.current) details.current.open = false;
-  }, [edit]);
 
   useLayoutEffect(() => {
     if (!fallback) return;
@@ -204,13 +183,12 @@ export function RecipeBench({ hidden, edit, onApply, onBack }: BenchProps) {
   }
 
   return (
-      <section id="bench" aria-labelledby="bench-title" hidden={hidden}>
+      <section id="bench" aria-labelledby="bench-title">
         <div className="section-heading">
           <div>
             <h1 id="bench-title" tabIndex={-1}>Make a mix</h1>
-            <p>{edit ? `Editing ${recipeName(edit.recipe)} for your packing plan.` : "Pick a fuel level and see what to weigh."}</p>
+            <p>Pick a fuel level and see what to weigh.</p>
           </div>
-          {linked && <button type="button" className="button outline" onClick={onBack}>Back to packing plan</button>}
         </div>
 
         <div className="workspace-grid">
@@ -218,15 +196,15 @@ export function RecipeBench({ hidden, edit, onApply, onBack }: BenchProps) {
             <fieldset className="preset-field">
               <legend>Container</legend>
               <div className="preset-grid">
-                <label><input type="radio" name="preset" value="150" checked={form.preset === "150"} disabled={linked} onChange={() => choosePreset("150")} /><span><b>150 mL</b><small>Gel flask</small></span></label>
-                <label><input type="radio" name="preset" value="750" checked={form.preset === "750"} disabled={linked} onChange={() => choosePreset("750")} /><span><b>750 mL</b><small>Drink</small></span></label>
-                <label><input type="radio" name="preset" value="950" checked={form.preset === "950"} disabled={linked} onChange={() => choosePreset("950")} /><span><b>950 mL</b><small>Drink</small></span></label>
-                <label><input type="radio" name="preset" value="custom" checked={form.preset === "custom"} disabled={linked} onChange={() => choosePreset("custom")} /><span><b>Custom</b><small>Any size</small></span></label>
+                <label><input type="radio" name="preset" value="150" checked={form.preset === "150"} onChange={() => choosePreset("150")} /><span><b>150 mL</b><small>Gel flask</small></span></label>
+                <label><input type="radio" name="preset" value="750" checked={form.preset === "750"} onChange={() => choosePreset("750")} /><span><b>750 mL</b><small>Drink</small></span></label>
+                <label><input type="radio" name="preset" value="950" checked={form.preset === "950"} onChange={() => choosePreset("950")} /><span><b>950 mL</b><small>Drink</small></span></label>
+                <label><input type="radio" name="preset" value="custom" checked={form.preset === "custom"} onChange={() => choosePreset("custom")} /><span><b>Custom</b><small>Any size</small></span></label>
               </div>
             </fieldset>
 
             <label className="field" id="custom-type" hidden={form.preset !== "custom"}>Mix type
-              <select name="kind" value={form.kind} disabled={linked} onChange={changeKind}><option value="drink">Sports drink</option><option value="gel">Energy gel</option></select>
+              <select name="kind" value={form.kind} onChange={changeKind}><option value="drink">Sports drink</option><option value="gel">Energy gel</option></select>
             </label>
 
             <fieldset>
@@ -274,12 +252,12 @@ export function RecipeBench({ hidden, edit, onApply, onBack }: BenchProps) {
                 Check the label or supplier specification for the citrate form or sodium per gram.
               </p>}
             </div>
-            <details className="disclosure" id="recipe-details" ref={details}>
+            <details className="disclosure" id="recipe-details">
               <summary>Fine-tune recipe</summary>
               <p>Glucose and fructose are two sugars the body can absorb through different pathways. Table sugar supplies both. Maltodextrin supplies glucose. Using both types can help when taking in more fuel per hour. The blend changes the type of fuel, while the grams per bottle stay the same.</p>
               <div className="fields two">
               <label className="field">Finished volume
-                <span className="input-unit"><input type="number" name="volume" min="0.01" step="any" value={form.volume} required disabled={linked} onChange={event => update({ volume: event.target.value, preset: "custom" })} /><span>mL</span></span>
+                <span className="input-unit"><input type="number" name="volume" min="0.01" step="any" value={form.volume} required onChange={event => update({ volume: event.target.value, preset: "custom" })} /><span>mL</span></span>
               </label>
               <label className="field" hidden={gel}>Carb concentration
                 <span className="input-unit">
@@ -314,8 +292,7 @@ export function RecipeBench({ hidden, edit, onApply, onBack }: BenchProps) {
             <RecipeOutput recipe={recipe} />
             <div className="recipe-result-actions">
               <div className="recipe-actions">
-                <button id="apply-recipe" type="button" className="button primary" hidden={!linked} disabled={!recipe} onClick={() => recipe && onApply(recipe)}>Use this recipe in my plan</button>
-                <button id="copy-recipe" type="button" className={`button ${linked ? "outline" : "primary"}`} disabled={!recipe} onClick={copy}>Copy recipe</button>
+                <button id="copy-recipe" type="button" className="button primary" disabled={!recipe} onClick={copy}>Copy recipe</button>
               </div>
               <p id="recipe-feedback" className="feedback" role="status">{feedback}</p>
               <label className="field copy-fallback" id="copy-fallback" hidden={!fallback}>Recipe text

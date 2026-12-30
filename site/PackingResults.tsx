@@ -1,134 +1,135 @@
+import { RefillWarnings, TargetComparison, targetGaps } from "./PackBuilder";
 import { durationText, number } from "./format";
-import type { Portion } from "./guide-model.ts";
-import type { Recipe } from "./mix.ts";
-import type { RideDraft, RidePlan } from "./ride-draft";
+import type { RideAdvice } from "./guide-model.ts";
+import { RecipeDirections, RecipeIngredients } from "./RecipeBench";
+import type { PackItem, RidePack } from "./ride-packing";
 
-const effortLabels = { easy: "an easy", steady: "a steady", hard: "a hard" };
+function prepTitle(item: PackItem) {
+  if (item.kind === "food" || item.kind === "packaged-gel") return `Pack ${number(item.amount)} × ${item.name}`;
+  if (item.recipe) return `Mix ${item.name.toLowerCase()} · ${number(item.amount)} mL`;
+  return `Fill ${item.name.toLowerCase()} · ${number(item.amount)} mL plain water`;
+}
 
-type EditPortion = (id: string, recipe: Recipe) => void;
+function spareText(item: PackItem) {
+  const spare = item.amount - item.used;
+  if (spare <= 0) return "";
+  return item.kind === "food" || item.kind === "packaged-gel"
+    ? `${number(spare)} ${spare === 1 ? "serving" : "servings"} spare`
+    : `${number(spare)} mL spare`;
+}
 
-function PortionRow({ portion, refill = false, onEdit }: {
-  portion: Portion; refill?: boolean; onEdit: EditPortion;
+function PrepRow({ id, title, checked, onCheck, children }: {
+  id: string; title: string; checked: string[]; onCheck: (id: string) => void; children?: React.ReactNode;
 }) {
-  const { bottle, used, kind, recipe, carbs, doses } = portion;
-  const intake = kind === "gel" && recipe
-    ? `Take ${number(doses ?? 0)} × ${number(recipe.dose ?? 0)} mL doses · ${number(carbs)} g of carbs. Sip with plain water.`
-    : `Drink ${number(used)} mL${carbs ? ` · ${number(carbs)} g of carbs` : ""}`;
-  const fill = kind === "drink" ? (refill ? "Dry mix sachet" : "Drink mix") : kind === "gel" ? "Gel flask" : "Plain water";
-  const packed = number(recipe ? bottle.volume : used);
-  const preparation = refill
-    ? recipe ? `Pre-weigh one portion. Refill and mix to ${packed} mL.` : `Add ${packed} mL at the stop.`
-    : `Pack ${packed} mL ·`;
-  const label = refill ? "Mix the refill" : kind === "gel" ? "Mix this gel" : "Mix this bottle";
-
-  return (
-    <div className="portion">
-      <div>
-        <h4>{number(bottle.volume)} mL · {fill}</h4>
-        <p>{preparation} {intake}</p>
-      </div>
-      {recipe && <button type="button" className="inline-button" aria-label={`${label} · ${number(bottle.volume)} mL`}
-        onClick={() => onEdit(bottle.id, recipe)}>{label}</button>}
-    </div>
-  );
+  return <li className="prep-row" data-checked={checked.includes(id)}>
+    <label className="checkbox-field">
+      <input type="checkbox" checked={checked.includes(id)} onChange={() => onCheck(id)} />
+      <span>{title}</span>
+    </label>
+    {children && <div className="prep-details">{children}</div>}
+  </li>;
 }
 
-interface ResultsProps {
-  plan: RidePlan | null;
-  draft: RideDraft;
-  feedback: string;
-  forecastDescription?: string;
-  onEditRide: () => void;
-  onRestore?: () => void;
-  onEditRecipe: EditPortion;
-  onSave: () => void;
-  onRefill: () => void;
-  onSnack: (grams: number) => void;
+function PackSummary({ pack }: { pack: RidePack }) {
+  return <dl className="pack-breakdown" aria-label="Packed and planned totals">
+    <div><dt>Packed at departure</dt><dd>{number(pack.packed.fluid)} mL · {number(pack.packed.carbs)} g carbs</dd></div>
+    {pack.refills.length > 0 && <div><dt>Picked up at refills</dt><dd>{number(pack.later.fluid)} mL · {number(pack.later.carbs)} g carbs</dd></div>}
+    <div><dt>Planned intake</dt><dd>{number(pack.planned.fluid)} mL · {number(pack.planned.carbs)} g carbs</dd></div>
+  </dl>;
 }
 
-export function PackingResults({
-  plan, draft, feedback, forecastDescription, onEditRide, onRestore, onEditRecipe, onSave, onRefill, onSnack,
-}: ResultsProps) {
-  return (
-    <section id="guide-results" className="packing-review" tabIndex={-1} aria-labelledby="packing-title">
-      <header className="section-heading packing-heading">
-        <div>
-          <h1 id="packing-title">Your packing plan</h1>
-          {plan && <p>For {effortLabels[draft.form.effort]} ride of {durationText(plan.minutes)}.</p>}
-          {forecastDescription && <p className="microcopy">{forecastDescription}</p>}
-        </div>
-        <button type="button" className="button outline" onClick={onEditRide}>Edit ride</button>
-      </header>
-      {plan
-        ? <PackingList plan={plan} draft={draft} feedback={feedback} onEditRecipe={onEditRecipe}
-            onSave={onSave} onRestore={onRestore} onRefill={onRefill} onSnack={onSnack} />
-        : <p className="muted">Check your ride details to see what to pack.</p>}
+function RideRhythm({ pack, minutes }: { pack: RidePack; minutes: number }) {
+  const interval = Math.min(30, minutes);
+  const plannedFood = pack.departure.filter(item => item.used > 0 && (item.kind === "food" || item.kind === "packaged-gel"));
+  const plannedGels = pack.departure.filter(item => item.used > 0 && item.kind === "gel");
+  const alternate = plannedGels.length === 0 && plannedFood.length === 2 && plannedFood[0].used === plannedFood[1].used &&
+    plannedFood[0].used + plannedFood[1].used === Math.floor(minutes / interval);
+  const drinking = pack.departure.filter(item => item.used > 0 && (item.kind === "water" || item.kind === "drink"));
+  const fluidPerInterval = pack.start.fluid * interval / minutes;
+  const nameForDrink = (item: PackItem) => `${item.name} (${item.kind === "water" ? "plain water" : "carb drink"})`;
+  const sipAmounts = drinking.map(item => `${number(item.used * interval / minutes, 0)} mL from ${nameForDrink(item)}`).join(" and ");
+  const hasIntake = pack.planned.fluid > 0 || pack.planned.carbs > 0;
+
+  return <section className="form-section" aria-labelledby="rhythm-title">
+    <h2 id="rhythm-title" tabIndex={-1}>On the ride</h2>
+    {hasIntake ? <>
+      <p>{minutes >= 30 ? <><b>About every 30 minutes</b>, check how you’re going with your food and drink.</> :
+        "Use your pack as needed on this short ride."}</p>
+      {pack.planned.fluid > 0 && <p>{pack.refills.length > 0
+        ? `Start with ${number(pack.start.fluid)} mL planned to drink and use the refill notes below.`
+        : <>Sip regularly as thirst and conditions guide you. {minutes >= 30 && fluidPerInterval >= 1 &&
+          `Your pack averages about ${sipAmounts} per 30 minutes.`}</>}</p>}
+      {alternate && <p>Alternate one serving of {plannedFood[0].name} with one serving of {plannedFood[1].name}.</p>}
+      {(plannedFood.length > 0 || plannedGels.length > 0) && <ul className="rhythm-food" aria-label="Food to spread across the ride">
+        {plannedFood.map(item => {
+          const spacing = Math.round(minutes / item.used / 5) * 5;
+          const cue = item.used === 1 && minutes >= 60 ? " at a convenient break" :
+            item.used > 1 && spacing >= 15 ? `, roughly one every ${durationText(spacing)}` : " across the ride";
+          return <li key={item.id}>{item.name} · {number(item.used)} {item.used === 1 ? "serving" : "servings"}{alternate ? " across the ride" : cue}</li>;
+        })}
+        {plannedGels.map(item => {
+          const dose = item.recipe?.dose ?? 0;
+          const fullDoses = dose > 0 ? Math.floor(item.used / dose) : 0;
+          const rest = dose > 0 ? item.used - fullDoses * dose : item.used;
+          return <li key={item.id}>{item.name} · {fullDoses > 0 && `${fullDoses} × ${number(dose)} mL`}
+            {rest > 0 && `${fullDoses > 0 ? " + " : ""}${number(rest)} mL`} across the ride</li>;
+        })}
+      </ul>}
+      {(plannedFood.some(item => item.kind === "packaged-gel") || plannedGels.length > 0) && <p className="microcopy">Take gels with plain water.</p>}
+    </> : <p>Add drinks or food to get an on-ride routine.</p>}
+    {pack.refills.map(refill => <div className="refill-note" key={refill.id}>
+        <h3>{refill.stop ? `Refill at ${refill.stop}` : "Refill"}{refill.afterMinutes != null && ` · after ${durationText(refill.afterMinutes)}`}</h3>
+        <p>{refill.recipe ? `Use one pre-weighed sachet and mix to ${number(refill.amount)} mL in ${refill.name.toLowerCase()}.` :
+          `Add ${number(refill.amount)} mL of plain water to ${refill.name.toLowerCase()}.`}</p>
+        <RefillWarnings refill={refill} />
+      </div>)}
+    {pack.pendingRefills.map(refill => <p className="message warning" key={refill.id}>
+      {refill.stop ? `Refill at ${refill.stop}` : "Refill"} · Pending, excluded from the totals. Edit the pack to confirm water access.
+    </p>)}
+  </section>;
+}
+
+export function PackingResults({ pack, advice, minutes, checked, onCheck }: {
+  pack: RidePack; advice: RideAdvice; minutes: number; checked: string[]; onCheck: (id: string) => void;
+}) {
+  const gaps = targetGaps(advice, pack);
+  const sachets = pack.refills.filter(item => item.recipe);
+
+  return <div className="guide-form">
+    {(gaps.fluid >= 0.5 || gaps.carbs >= 0.5) && <p className="message warning">
+      {gaps.fluid >= 0.5 && `Still short about ${number(gaps.fluid)} mL of fluid. Carry extra water if you can.`}
+      {gaps.fluid >= 0.5 && gaps.carbs >= 0.5 && " "}
+      {gaps.carbs >= 0.5 && `Still short about ${number(gaps.carbs)} g of carbs.`}
+    </p>}
+    <section className="form-section" aria-labelledby="checklist-title">
+      <h2 id="checklist-title">Packing checklist</h2>
+      {pack.departure.length === 0 && sachets.length === 0 && <p className="muted">Your pack is empty.</p>}
+      <ul className="prep-list">
+        {pack.departure.map(item => <PrepRow key={item.id} id={item.id} title={prepTitle(item)} checked={checked} onCheck={onCheck}>
+          {item.recipe && <div className="mix-steps">
+            <RecipeIngredients recipe={item.recipe} />
+            <RecipeDirections recipe={item.recipe} />
+          </div>}
+          <p className="microcopy">
+            {item.packed.carbs > 0 && `${number(item.packed.carbs)} g carbs packed · `}
+            {item.kind === "food" || item.kind === "packaged-gel"
+              ? `Eat ${number(item.used)} of ${number(item.amount)} servings` : `${number(item.used)} mL planned`}
+            {spareText(item) && ` · ${spareText(item)}`}
+          </p>
+        </PrepRow>)}
+        {sachets.map(item => item.recipe && <PrepRow key={item.id} id={item.id}
+          title={`Pack one refill sachet · ${number(item.amount)} mL${item.stop ? ` at ${item.stop}` : ""}`}
+          checked={checked} onCheck={onCheck}>
+          <RecipeIngredients recipe={item.recipe} />
+          <p className="microcopy">Pack the dry ingredients. Pick up the water at the stop.</p>
+        </PrepRow>)}
+      </ul>
+      <PackSummary pack={pack} />
     </section>
-  );
-}
-
-function PackingList({ plan, draft, feedback, onEditRecipe, onSave, onRestore, onRefill, onSnack }: Omit<ResultsProps, "plan" | "onEditRide" | "forecastDescription"> & { plan: RidePlan }) {
-  const { packaged, packagedCarbs, advice, packing } = plan;
-  const { carry, carbGap, waterGap, refills, afterRefill } = packing;
-  const weatherReason = advice.veryHot ? "The weather is very hot and humid, so the estimate makes room for more water." :
-    advice.warm ? "The forecast or manual conditions are warm, so the estimate makes room for more water." :
-    advice.hasWeather ? "The current estimate uses the cooler ride conditions." :
-    "Weather is unknown, so this uses a wider starting range.";
-  const suggestedSnack = Math.ceil(carbGap);
-  const used = carry.portions.filter(portion => portion.used > 0);
-  const hasBottle = draft.containers.some(container => container.kind === "drink");
-  const gelNotice = !hasBottle && draft.containers.some(container => container.kind === "gel");
-
-  return (
-    <div className="result-stack">
-      {waterGap > 0 && <p className="message warning">Carry about {number(waterGap)} mL more to reach this fluid estimate. A larger or extra bottle could cover the gap.</p>}
-      {gelNotice && <p className="message warning">Add a water bottle to include gel in the plan.</p>}
-      <div className="packing-overview">
-        <section aria-labelledby="carry-title">
-          <h3 id="carry-title">Pack for a ride without stops</h3>
-          {packaged.map(food => <div className="portion" key={food.id}>
-            <h4>{food.quantity} × {food.name}</h4>
-            <p>{number(food.carbs)} g of carbs · 0 mL of drinking fluid</p>
-          </div>)}
-          {used.length ? used.map(portion => <PortionRow key={portion.bottle.id} portion={portion} onEdit={onEditRecipe} />)
-            : <p className="muted">Add a container to see what to carry.</p>}
-        </section>
-        <dl className="guide-metrics planned-intake" aria-label="Planned intake">
-          <div><dt>Planned fluids</dt><dd>{number(carry.fluid)} <small>mL</small></dd></div>
-          <div><dt>Planned carbs</dt><dd>{number(carry.carbs + packagedCarbs)} <small>g</small></dd></div>
-        </dl>
-      </div>
-
-      {waterGap > 0 && !refills.length && hasBottle && <button type="button" className="button outline" onClick={onRefill}>Show a refill alternative</button>}
-      {refills.length > 0 && <section className="result-section" aria-labelledby="refill-title">
-        <h3 id="refill-title" tabIndex={-1}>Refill alternative</h3>
-        <p className="muted">Use this if you know you can find water. Check that what you start with covers the first stretch.</p>
-        {refills.map(portion => <PortionRow key={portion.bottle.id} portion={portion} refill onEdit={onEditRecipe} />)}
-        {refills.some(portion => portion.kind === "drink") && <p>For a water-only stop, use the same refill volume in plain water. The plan then has {number(afterRefill.carbs)} g less fuel than the sachet option.</p>}
-        {afterRefill.fluid < waterGap && <p className="message warning">One refill still leaves {number(waterGap - afterRefill.fluid)} mL of the estimated water gap.</p>}
-      </section>}
-
-      {carbGap > 0.5 && <section className="result-section" aria-labelledby="food-title">
-        <h3 id="food-title">Optional snack or extra DIY fuel</h3>
-        <p>About {number(suggestedSnack)} g of carbs would cover the gap. If your muesli bar lists 25 g of carbs per bar, that’s about {number(suggestedSnack / 25, 1)} bars. Check your packet and adjust the amount above.</p>
-        <button type="button" className="button outline" onClick={() => onSnack(suggestedSnack)}>Add {number(suggestedSnack)} g from food</button>
-      </section>}
-
-      <details className="disclosure">
-        <summary>Starting targets and assumptions</summary>
-        <dl className="guide-metrics">
-          <div><dt>Carbs</dt><dd>{advice.fuel[0]}–{advice.fuel[1]} <small>g/h</small></dd><p>Plan uses {advice.carbRate} g/h · about {number(advice.carbs)} g for the ride.</p></div>
-          <div><dt>Fluids</dt><dd>{advice.water[0]}–{advice.water[1]} <small>mL/h</small></dd><p>Plan uses {advice.waterRate} mL/h · about {number(advice.fluid / 1000, 2)} L for the ride.</p></div>
-        </dl>
-        <p className="muted">Fuel is based on riding time and effort. {weatherReason} Adjust for what works on similar rides and drink to thirst.</p>
-        <p className="microcopy"><a href="https://www.ausport.gov.au/ais/nutrition/supplements/group_a/sports-foods2/sports-gels" target="_blank" rel="noreferrer">AIS fuel guidance</a> · <a href="https://pubmed.ncbi.nlm.nih.gov/26920240/" target="_blank" rel="noreferrer">Sports nutrition guidance</a></p>
-      </details>
-
-      <div className="guide-actions">
-        <button type="button" className="button primary" onClick={onSave}>Save this packing plan</button>
-        {onRestore && <button type="button" className="button outline" onClick={onRestore}>Open saved packing plan</button>}
-      </div>
-      <p className="feedback" id="save-preview-message" role="status">{feedback}</p>
-    </div>
-  );
+    <RideRhythm pack={pack} minutes={minutes} />
+    <section className="form-section" aria-labelledby="review-targets-title">
+      <h2 id="review-targets-title">Ride targets</h2>
+      <TargetComparison advice={advice} pack={pack} />
+    </section>
+  </div>;
 }

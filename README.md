@@ -1,6 +1,6 @@
 # Ride Lab
 
-Cycling productivity tools for the web. Fuel Lab estimates moving time from FTP and helps riders plan what to pack and mix. It uses Open-Meteo for the ride forecast once location is available and saves one plan in the browser. Manual time and weather entry remain available.
+Cycling productivity tools for the web. Fuel Lab turns an entered or estimated ride duration into live fuel and fluid targets, a custom pack and a prep checklist. It uses Open-Meteo for an optional ride forecast and saves one plan alongside the current draft in the browser.
 
 ## Run it locally
 
@@ -12,16 +12,16 @@ npx playwright install chromium
 npm run dev
 ```
 
-Open the local address printed by Vite. To verify the project, run `npm run check`. It checks TypeScript, runs calculator and ride validation tests, builds `dist/`, and exercises the production build in Chromium. The phone smoke test takes a visitor through reopening a saved ride, choosing weather, editing a recipe, and saving. The feature scenarios also cover manual planning, refills, snacks, recipe options, weather recovery, and browser storage. All browser tests use synthetic rides and mocked weather.
+Open the local address printed by Vite. To verify the project, run `npm run check`. It checks TypeScript, runs calculator and ride validation tests, builds `dist/`, and exercises the production build in Chromium. The phone smoke test goes from entering a ride to building a pack against live targets, reviewing the checklist and reusing the saved kit. The feature scenarios cover the time estimate, weather recovery, recipe options, spares and browser storage. All browser tests use synthetic rides and mocked weather.
 
 ## Where to make changes
 
 | Area | Files |
 | --- | --- |
 | Tool navigation and layout | `site/App.tsx`, `site/styles.css` |
-| Ride planner and saved plans | `site/RidePlanner.tsx`, `site/ride-draft.ts`, `site/PackingOptions.tsx`, `site/PackingResults.tsx` |
+| Ride planner and saved plans | `site/RidePlanner.tsx`, `site/ride-draft.ts`, `site/PackBuilder.tsx`, `site/PackingOptions.tsx`, `site/PackingResults.tsx` |
 | Recipe bench | `site/RecipeBench.tsx` |
-| Recipe and packing calculations | `site/mix.ts`, `site/guide-model.ts` |
+| Recipe and packing calculations | `site/mix.ts`, `site/guide-model.ts`, `site/ride-packing.ts` |
 | Forecast lookup and manual fallback | `site/WeatherFields.tsx`, `site/forecast.ts`, `site/useWeather.ts` |
 
 Start each task in a fresh worktree on a short-lived branch from local `main`. Follow [AGENTS.md](AGENTS.md) for local review, merge, cleanup, and test-first guidance.

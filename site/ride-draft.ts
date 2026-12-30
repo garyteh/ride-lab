@@ -2,6 +2,7 @@ import type { Place, RideConditions, SavedForecast } from "./forecast.ts";
 import { buildPacking, estimateMinutes, guidance, optionalNumber, packagedFuel } from "./guide-model.ts";
 import type { Adjustment, Container, Effort, FtpUnit, RecipeOverrides } from "./guide-model.ts";
 import { numeric } from "./mix.ts";
+import type { Citrate, Ratio, SodiumIngredient } from "./mix.ts";
 
 export interface PackagedItem {
   id: string;
@@ -9,6 +10,8 @@ export interface PackagedItem {
   servings: string;
   carbs: string;
   name: string;
+  sodium?: string;
+  plannedServings?: string;
 }
 
 export type RideFields = {
@@ -21,22 +24,64 @@ export type RideFields = {
   fuelAdjustment: Adjustment; waterAdjustment: Adjustment;
   packedItems: PackagedItem[];
 };
-export type DraftContainer = Omit<Container, "volume"> & { volume: number | null };
+export interface RecipeSettings {
+  concentration: string;
+  ratio: Ratio;
+  sodiumIngredient: SodiumIngredient;
+  sodiumRate: string;
+  citrate: Citrate;
+  citrateMgPerGram: string;
+  dose: string;
+}
+
+export type BottleFill = "water" | "drink";
+export type DraftContainer = Omit<Container, "volume"> & {
+  volume: number | null;
+  fill?: BottleFill | null;
+  packedMl?: string;
+  plannedMl?: string;
+  settings?: RecipeSettings;
+};
+
+export interface RefillDraft {
+  id: string;
+  bottleId: string;
+  volume: string;
+  fill: BottleFill;
+  confirmed: boolean;
+  stop: string;
+  afterMinutes?: string;
+}
 export interface RideDraft {
+  planId?: string;
   form: RideFields;
   containers: DraftContainer[];
   overrides: RecipeOverrides;
-  showRefill: boolean;
+  refills?: RefillDraft[];
+  checked?: string[];
   forecast?: SavedForecast;
+}
+
+export type RideStage = "ride" | "pack" | "review";
+interface JourneyProgress {
+  draftStage: RideStage;
+  openedStage: RideStage;
+  viewingSaved: boolean;
+  opened: RideDraft | null;
+}
+
+export function isRideStage(stage: unknown): stage is RideStage {
+  return stage === "ride" || stage === "pack" || stage === "review";
 }
 
 const storageKey = "fuel-lab-guided-v1";
 type StoredRide = Omit<RideDraft, "form"> & {
   form: Partial<RideFields> & { gelId?: string; gelQuantity?: string; customGelCarbs?: string; snack?: string };
+  showRefill?: boolean;
 };
 
-export function newContainer(kind: Container["kind"], volume: number): Container {
-  return { kind, volume, id: crypto.randomUUID() };
+export function newContainer(kind: Container["kind"], volume: number): DraftContainer {
+  return { kind, volume, id: crypto.randomUUID(), ...(kind === "drink" && { fill: "water" as const }) };
 }
 
 export function newPackagedItem(fields: Partial<Omit<PackagedItem, "id">> = {}): PackagedItem {
@@ -46,7 +91,7 @@ export function newPackagedItem(fields: Partial<Omit<PackagedItem, "id">> = {}):
 function defaultFields(): RideFields {
   return {
     distance: "", climbing: "", hours: "", minutes: "", effort: "steady",
-    timeMode: "ftp", ftpUnit: "watts", ftpWatts: "", ftpWattsPerKg: "", riderKg: "",
+    timeMode: "manual", ftpUnit: "watts", ftpWatts: "", ftpWattsPerKg: "", riderKg: "",
     start: "", locationMode: "current", manualWeather: false, town: "", townPlace: null, temperature: "", temperatureHigh: "",
     humidity: "", humidityHigh: "", fuelTarget: "", waterTarget: "",
     fuelAdjustment: "estimate", waterAdjustment: "estimate", packedItems: [],
@@ -59,7 +104,8 @@ function restoreDraft(value?: StoredRide | null): RideDraft | null {
   const migratedItems: PackagedItem[] = [];
   if (gelId) migratedItems.push({ id: "saved-gel", product: gelId, servings: gelQuantity ?? "1", carbs: customGelCarbs ?? "", name: "" });
   if (snack && numeric(snack) > 0) migratedItems.push({ id: "saved-snack", product: "custom", servings: "1", carbs: snack, name: "Snack" });
-  return {
+  const restored: RideDraft = {
+    planId: value.planId,
     form: {
       ...defaultFields(), ...form,
       effort: form.effort === "easy" || form.effort === "hard" ? form.effort : "steady",
@@ -71,32 +117,69 @@ function restoreDraft(value?: StoredRide | null): RideDraft | null {
     containers: value.containers.filter(bottle => bottle && typeof bottle.id === "string" &&
       (bottle.kind === "drink" || bottle.kind === "gel")),
     overrides: value.overrides ?? {},
-    showRefill: Boolean(value.showRefill),
+    refills: Array.isArray(value.refills) ? value.refills : [],
+    checked: Array.isArray(value.checked) ? value.checked : [],
     forecast: value.forecast,
+  };
+  if (Array.isArray(value.refills)) return restored;
+
+  // Older drafts stored container sizes and left their contents to the planner.
+  const minutes = rideMinutes(restored.form);
+  const forecast = value.forecast;
+  const conditions = forecast?.minutes === minutes && forecast?.start === restored.form.start &&
+    forecast?.mode === restored.form.locationMode ? forecast.conditions : null;
+  const legacy = planRide({ ...restored, showRefill: value.showRefill }, minutes, conditions);
+  if (legacy.error) return restored;
+
+  const portions = new Map(legacy.packing.carry.portions.map(portion => [portion.bottle.id, portion]));
+  return {
+    ...restored,
+    form: restored.form.timeMode === "ftp" ? {
+      ...restored.form, timeMode: "manual", hours: String(Math.floor(legacy.minutes / 60)), minutes: String(legacy.minutes % 60),
+    } : restored.form,
+    containers: restored.containers.map(container => {
+      const portion = portions.get(container.id);
+      if (container.kind === "gel") return portion
+        ? { ...container, plannedMl: String(portion.used) }
+        : { ...container, packedMl: "0", plannedMl: "0" };
+      if (!portion || portion.kind === "empty") return { ...container, fill: null };
+      return portion.kind === "water"
+        ? { ...container, fill: "water", packedMl: String(portion.used) }
+        : { ...container, fill: "drink", plannedMl: String(portion.used) };
+    }),
+    refills: legacy.packing.refills.map(portion => ({
+      id: `refill-${portion.bottle.id}`, bottleId: portion.bottle.id, volume: String(portion.used),
+      fill: portion.kind === "drink" ? "drink" : "water", confirmed: false, stop: "",
+    })),
   };
 }
 
 export function initialRide() {
-  let stored: { draft?: StoredRide; saved?: StoredRide } = {};
+  let stored: { draft?: StoredRide; saved?: StoredRide; journey?: JourneyProgress } = {};
   try {
     stored = JSON.parse(localStorage.getItem(storageKey) ?? "{}") ?? {};
   } catch {
     // Local storage is optional.
   }
+  const saved = restoreDraft(stored.saved);
+  if (saved && !saved.planId) saved.planId = crypto.randomUUID();
   return {
-    draft: restoreDraft(stored.draft) ?? {
-      form: defaultFields(),
-      containers: [newContainer("drink", 750), newContainer("drink", 950), newContainer("gel", 150)],
-      overrides: {},
-      showRefill: false,
-    },
-    saved: restoreDraft(stored.saved),
+    draft: restoreDraft(stored.draft) ?? blankRide(),
+    saved,
+    opened: restoreDraft(stored.journey?.opened),
+    viewingSaved: stored.journey?.viewingSaved === true,
+    draftStage: isRideStage(stored.journey?.draftStage) ? stored.journey.draftStage : "ride" as const,
+    openedStage: isRideStage(stored.journey?.openedStage) ? stored.journey.openedStage : "review" as const,
   };
 }
 
-export function storeRide(draft: RideDraft, saved: RideDraft | null) {
+export function blankRide(): RideDraft {
+  return { form: defaultFields(), containers: [], overrides: {}, refills: [] };
+}
+
+export function storeRide(draft: RideDraft, saved: RideDraft | null, journey: JourneyProgress) {
   try {
-    localStorage.setItem(storageKey, JSON.stringify({ draft, saved }));
+    localStorage.setItem(storageKey, JSON.stringify({ draft, saved, journey }));
     return true;
   } catch {
     return false;
@@ -128,8 +211,7 @@ export function rideMinutes(form: RideFields, estimate = estimateFor(form)) {
   return form.timeMode === "ftp" ? estimate?.middle ?? null : manualTime(form);
 }
 
-export function planRide({ form, containers, overrides, showRefill }: RideDraft,
-  minutes = rideMinutes(form), conditions: RideConditions | null = null) {
+export function rideTargets(form: RideFields, minutes = rideMinutes(form), conditions: RideConditions | null = null) {
   const temperatureLow = form.manualWeather && form.temperature ? Number(form.temperature) : null;
   const temperatureHigh = form.manualWeather && form.temperatureHigh ? Number(form.temperatureHigh) : null;
   const humidityLow = form.manualWeather ? optionalNumber(form.humidity) : null;
@@ -142,7 +224,6 @@ export function planRide({ form, containers, overrides, showRefill }: RideDraft,
     fuelTarget, waterTarget, optionalNumber(form.distance), optionalNumber(form.climbing)]
     .every(value => value == null || Number.isFinite(value));
   if (!minutes) return { error: form.timeMode === "ftp" ? "Enter distance and FTP to estimate your moving time." : "Enter your moving time above." } as const;
-  if (!containers.every(validContainer)) return { error: "Enter a positive size for each container." } as const;
   if (!validNumbers || Math.max(humidity ?? 0, humidityLow ?? 0, humidityHigh ?? 0) > 100) {
     return { error: "Check that distances and targets are positive and humidity is between 0 and 100." } as const;
   }
@@ -151,6 +232,20 @@ export function planRide({ form, containers, overrides, showRefill }: RideDraft,
       (humidityLow != null && humidityHigh != null && humidityLow > humidityHigh)) {
     return { error: "Enter each weather range low to high." } as const;
   }
+
+  const advice = guidance({ minutes, effort: form.effort, temperature, humidity, fuelTarget, waterTarget,
+    fuelAdjustment: form.fuelAdjustment, waterAdjustment: form.waterAdjustment });
+  if (!Number.isFinite(advice.carbs) || !Number.isFinite(advice.fluid)) {
+    return { error: "Check the ride time and hourly targets." } as const;
+  }
+  return { minutes, advice };
+}
+
+export function planRide({ form, containers, overrides, showRefill }: RideDraft & Pick<StoredRide, "showRefill">,
+  minutes = rideMinutes(form), conditions: RideConditions | null = null) {
+  if (!containers.every(validContainer)) return { error: "Enter a positive size for each container." } as const;
+  const targets = rideTargets(form, minutes, conditions);
+  if (targets.error) return targets;
 
   const packaged: Array<NonNullable<ReturnType<typeof packagedFuel>> & { id: string }> = [];
   for (const item of form.packedItems) {
@@ -161,9 +256,6 @@ export function planRide({ form, containers, overrides, showRefill }: RideDraft,
   }
   const packagedCarbs = packaged.reduce((sum, food) => sum + food.carbs, 0);
   if (!Number.isFinite(packagedCarbs)) return { error: "Check the total servings and carbs for your gels and snacks." } as const;
-  const advice = guidance({ minutes, effort: form.effort, temperature, humidity, fuelTarget, waterTarget,
-    fuelAdjustment: form.fuelAdjustment, waterAdjustment: form.waterAdjustment });
-  return { minutes, packaged, packagedCarbs, advice, packing: buildPacking(containers, advice, overrides, packagedCarbs, showRefill) };
+  return { ...targets, packaged, packagedCarbs,
+    packing: buildPacking(containers, targets.advice, overrides, packagedCarbs, showRefill) };
 }
-
-export type RidePlan = Exclude<ReturnType<typeof planRide>, { error: string }>;
