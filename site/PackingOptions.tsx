@@ -2,7 +2,6 @@ import { number } from "./format";
 import { adjustedRate, gelProducts, optionalNumber, packagedFuel } from "./guide-model.ts";
 import type { Adjustment, RideAdvice } from "./guide-model.ts";
 import { numeric } from "./mix.ts";
-import { newPackagedItem } from "./ride-draft";
 import type { PackagedItem, RideFields } from "./ride-draft";
 
 const adjustments = [
@@ -13,17 +12,11 @@ const adjustments = [
 
 type Update = (patch: Partial<RideFields>) => void;
 
-export function PackagedFuelFields({ items, onChange }: {
-  items: PackagedItem[]; onChange: (items: PackagedItem[]) => void;
+export function PackagedFuelFields({ items, issues, onChange }: {
+  items: PackagedItem[]; issues: Map<string, string>; onChange: (items: PackagedItem[]) => void;
 }) {
   function update(id: string, patch: Partial<PackagedItem>) {
     onChange(items.map(item => item.id === id ? { ...item, ...patch } : item));
-  }
-
-  function addItem() {
-    const item = newPackagedItem();
-    onChange([...items, item]);
-    requestAnimationFrame(() => document.getElementById(`food-product-${item.id}`)?.focus());
   }
 
   function removeItem(id: string) {
@@ -38,7 +31,8 @@ export function PackagedFuelFields({ items, onChange }: {
         const product = Object.hasOwn(gelProducts, item.product) ? gelProducts[item.product] : undefined;
         const caffeine = product?.caffeine ?? 0;
         const total = packagedFuel(item.product, numeric(item.servings), optionalNumber(item.carbs));
-        return <fieldset className="packaged-item" key={item.id} aria-label={`Gel or snack ${index + 1}`}>
+        return <fieldset className="packaged-item kit-card" id={`pack-${item.id}`} key={item.id} tabIndex={-1} aria-label={`Gel or snack ${index + 1}`}
+          aria-describedby={issues.has(item.id) ? `issue-${item.id}` : undefined}>
           <div className="packaged-row">
             <div className="field">
               <label htmlFor={`food-product-${item.id}`}>Gel or snack</label>
@@ -60,27 +54,41 @@ export function PackagedFuelFields({ items, onChange }: {
               </div>
             </div>
           </div>
-          {item.product === "custom" && <div className="fields two">
+          {item.product === "custom" && <div className="fields">
             <label className="field">Name (optional)
               <input value={item.name} placeholder="e.g. Oat bar" onChange={event => update(item.id, { name: event.target.value })} />
             </label>
-            <label className="field">Carbs per serving
-              <span className="input-unit"><input id={`food-carbs-${item.id}`} type="number" min="0" step="any" value={item.carbs}
-                onChange={event => update(item.id, { carbs: event.target.value })} /><span>g</span></span>
-            </label>
+            <div className="fields two">
+              <label className="field">Carbs per serving
+                <span className="input-unit"><input id={`food-carbs-${item.id}`} type="number" min="0" step="any" value={item.carbs}
+                  onChange={event => update(item.id, { carbs: event.target.value })} /><span>g</span></span>
+              </label>
+              <label className="field">Sodium per serving
+                <span className="input-unit"><input type="number" min="0" step="any" value={item.sodium ?? ""} placeholder="Optional"
+                  onChange={event => update(item.id, { sodium: event.target.value })} /><span>mg</span></span>
+              </label>
+            </div>
           </div>}
           {item.product && <p className="microcopy product-meta">
             <output>
               {total && <><strong>{number(total.carbs)} g carbs</strong>
                 {product?.sodium != null && ` · ${product.sodium ? "about " : ""}${number(product.sodium * total.quantity)} mg sodium`}
+                {item.product === "custom" && Number.isFinite(numeric(item.sodium)) && ` · ${number(numeric(item.sodium) * total.quantity)} mg sodium`}
                 {caffeine > 0 && ` · ${number(caffeine * total.quantity)} mg caffeine`}
                 {product && " · "}</>}
             </output>
             {product && <a href={product.source} target="_blank" rel="noreferrer">Manufacturer label</a>}
           </p>}
+          {item.product && <details className="disclosure">
+            <summary>Keep some as spare</summary>
+            <label className="field">Servings to eat
+              <input type="number" min="0" max={item.servings} step="1" value={item.plannedServings ?? ""}
+                placeholder={item.servings} onChange={event => update(item.id, { plannedServings: event.target.value || undefined })} />
+            </label>
+          </details>}
+          {issues.has(item.id) && <p className="message error" id={`issue-${item.id}`}>{issues.get(item.id)}</p>}
         </fieldset>;
       })}
-      <button id="add-packaged-fuel" type="button" className="button outline" onClick={addItem}>Add gel or snack</button>
     </section>
   );
 }
@@ -105,7 +113,7 @@ export function PackingAdjustments({ form, advice, bottle, update }: {
 
   return (
     <details className="disclosure">
-      <summary>Adjust what I’ll eat and drink
+      <summary>Fine-tune targets
         {(form.fuelTarget || form.waterTarget || form.fuelAdjustment !== "estimate" || form.waterAdjustment !== "estimate") &&
           <small>Custom targets</small>}
       </summary>
@@ -122,8 +130,11 @@ export function PackingAdjustments({ form, advice, bottle, update }: {
               <span><b>{label}</b>{advice && <small>{optionText(kind, option)}</small>}</span>
             </label>)}
           </div>
-          {form[target] && <p>Using a saved custom target of {number(numeric(form[target]))} {kind === "fuel" ? "g/h" : "mL/h"}.
-            Choose any option above to replace it.</p>}
+          <label className="field exact-target">{kind === "fuel" ? "Exact carbs per hour" : "Exact fluid per hour"}
+            <span className="input-unit"><input type="number" min="0" step="any" value={form[target]} placeholder="Optional"
+              onChange={event => update({ [target]: event.target.value })} />
+              <span>{kind === "fuel" ? "g/h" : "mL/h"}</span></span>
+          </label>
         </fieldset>;
       })}
       <p>These choices change how much fuel and fluid your packing plan aims to cover for the whole ride.

@@ -190,7 +190,7 @@ export function WeatherFields({ form, weather, update }: {
 
   return (
     <section className="form-section weather-section" aria-labelledby="weather-title">
-      <h2 id="weather-title">Start time and weather</h2>
+      <h2 id="weather-title" className="sr-only">Start time and weather</h2>
       <label className="field">Ride start time
         <input name="start" type="datetime-local" value={form.start || weather.suggestedStart}
           onChange={event => update({ start: event.target.value })} />

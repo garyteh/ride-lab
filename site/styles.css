@@ -133,12 +133,15 @@ legend { padding: 0; margin-bottom: 6px; }
   gap: var(--space-section);
   margin-top: var(--space-section);
 }
-.guide-form, .ride-setup-grid, .ride-kit-grid, .kit-controls, .packing-overview { display: grid; gap: var(--space-group); min-width: 0; }
-.ride-setup-grid, .ride-kit-grid, .packing-overview { align-items: start; }
+.guide-form, .ride-setup-grid, .ride-kit-grid, .kit-controls { display: grid; gap: var(--space-group); min-width: 0; }
+.ride-setup-grid, .ride-kit-grid { align-items: start; }
 .moving-time { display: grid; gap: var(--space-small); }
-.time-method { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 3px; border-radius: var(--control-radius); background: #E1EDF2; }
-.time-method .button { border-color: transparent; background: transparent; }
-.time-method .button[aria-pressed="true"] { border-color: var(--control); background: var(--surface); color: var(--accent); }
+.journey-bar, .kit-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-small); }
+.journey-bar { margin-bottom: var(--space-group); }
+.saved-edit-status { margin-bottom: var(--space-small); }
+.journey-steps { display: flex; flex-wrap: wrap; gap: 4px var(--space-related); padding: 0; list-style: none; }
+.journey-steps li { padding-block: 5px; border-bottom: 2px solid transparent; color: var(--muted); font-size: .8125rem; }
+.journey-steps [aria-current="step"] { color: var(--accent); border-color: var(--accent); font-weight: 750; }
 .form-section {
   display: grid;
   gap: var(--space-related);
@@ -240,8 +243,7 @@ input[aria-invalid="true"], [data-validated="true"] input[type="number"]:invalid
 .disclosure summary small { margin-inline-start: var(--space-small); color: var(--muted); font-size: .875rem; font-weight: 500; }
 .disclosure > p { color: var(--muted); font-size: .875rem; }
 /* Planner-specific controls share the field, button and status styles above. */
-.ftp-fields, .packaged-item { display: grid; gap: var(--space-small); }
-.ftp-fields > p, .packaged-item > p, .weather-section > small { color: var(--muted); font-size: .875rem; }
+.packaged-item > p, .weather-section > small { color: var(--muted); font-size: .875rem; }
 .ftp-label { display: flex; align-items: center; gap: 4px; }
 .estimate-help { position: relative; }
 .estimate-help summary {
@@ -380,7 +382,6 @@ input[aria-invalid="true"], [data-validated="true"] input[type="number"]:invalid
 .place-suggestions li + li { border-top: 1px solid var(--line); }
 .place-suggestions li:hover, .place-suggestions li[aria-selected="true"] { background: var(--accent-subtle); }
 .place-suggestions small { color: var(--muted); font-size: .8125rem; font-weight: 500; }
-.packaged-item { padding-bottom: var(--space-related); border-bottom: 1px solid var(--line); }
 .packaged-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(90px, .28fr); align-items: end; gap: 6px; }
 .packaged-row input { padding-inline: 8px; }
 .packaged-row select { min-height: calc(var(--touch-size) + 2px); }
@@ -388,7 +389,6 @@ input[aria-invalid="true"], [data-validated="true"] input[type="number"]:invalid
 .packaged-fuel { min-width: 0; display: grid; gap: var(--space-small); }
 .packaged-fuel > .button { justify-self: start; }
 
-.guide-containers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 146px), 1fr)); gap: var(--space-small); }
 .guide-actions, .recipe-actions { display: flex; gap: var(--space-small); flex-wrap: wrap; }
 .kit-input {
   display: flex;
@@ -429,7 +429,7 @@ input[aria-invalid="true"], [data-validated="true"] input[type="number"]:invalid
 .message.error { background: var(--error-surface); color: var(--error); }
 .message.warning { background: var(--warning-surface); color: var(--warning); }
 
-.result-sheet, .result-body, .result-stack, .guide-metrics > div { min-width: 0; overflow-wrap: anywhere; }
+.result-sheet, .result-body, .result-stack { min-width: 0; overflow-wrap: anywhere; }
 .result-sheet {
   background: var(--surface);
   border: 1px solid var(--line);
@@ -442,27 +442,81 @@ input[aria-invalid="true"], [data-validated="true"] input[type="number"]:invalid
 }
 .result-header p { margin-top: 4px; color: var(--muted); font-size: .875rem; }
 .result-body, .recipe-result-actions { padding: var(--space-group); }
-.result-body, .result-section, .portion p { font-size: .875rem; }
-.result-stack, .result-section, .recipe-result-actions { display: grid; gap: var(--space-related); }
-.result-stack > .button:not(.primary), .result-section > .button { justify-self: start; }
-.packing-heading { padding-bottom: var(--space-group); margin-bottom: var(--space-group); border-bottom: 1px solid var(--line); }
-.planned-intake { background: var(--surface); border: 1px solid var(--line); padding: var(--space-group); border-radius: var(--control-radius); }
-.result-section { padding-top: var(--space-related); border-top: 1px solid var(--line); }
-.result-stack section h3 + p { margin-top: 4px; }
-.guide-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-related); }
-.guide-metrics dt, .guide-metrics p { color: var(--muted); font-size: .875rem; }
-.guide-metrics dd {
+.result-body { font-size: .875rem; }
+.result-stack, .recipe-result-actions { display: grid; gap: var(--space-related); }
+
+.pack-targets, .target-panel, .kit-card, .inline-recipe { display: grid; gap: var(--space-small); min-width: 0; }
+.target-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-small); }
+.target-card, .kit-card, .ride-weather, .refill-note {
+  padding: var(--space-related);
+  border: 1px solid var(--line);
+  border-radius: var(--sheet-radius);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.target-card { display: grid; gap: 4px; grid-template-rows: auto auto 1fr auto auto; font-size: .875rem; }
+.target-value {
   color: var(--accent);
-  font-size: clamp(1.375rem, 3.4vw, 2rem);
+  font-size: clamp(1.625rem, 4vw, 2.25rem);
   font-weight: 700;
   line-height: 1.2;
   letter-spacing: -.04em;
   font-variant-numeric: tabular-nums;
 }
-.guide-metrics dd small { font-size: .55em; letter-spacing: 0; }
-.portion { padding-block: var(--space-related); border-bottom: 1px solid var(--line); }
-.portion:last-child { border-bottom: 0; padding-bottom: 0; }
-.portion p { margin-top: 3px; color: var(--muted); }
+.target-value small { font-size: .65em; }
+.target-card progress { width: 100%; height: 7px; border: 0; border-radius: 8px; appearance: none; background: var(--accent-subtle); accent-color: var(--accent); }
+.target-card progress::-webkit-progress-bar { background: var(--accent-subtle); border-radius: 8px; }
+.target-card progress::-webkit-progress-value { background: var(--accent); border-radius: 8px; }
+.target-card progress::-moz-progress-bar { background: var(--accent); border-radius: 8px; }
+.ride-weather { align-self: start; padding-block: 4px; }
+.ride-weather .weather-section { padding-block: var(--space-related); }
+.pack-progress {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-small);
+}
+.pack-progress.is-pinned {
+  padding: var(--space-small);
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+  background: var(--ink);
+  color: var(--on-accent);
+  font-size: .875rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.pack-progress-values { flex: 1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px var(--space-small); }
+.pack-progress small { display: block; font-size: .8125rem; color: var(--accent-subtle); }
+.pack-progress.is-pinned .button.primary { color: var(--ink); background: var(--surface); flex-shrink: 0; padding-inline: 8px; }
+.pack-progress.is-pinned .button.primary:hover { background: var(--accent-subtle); }
+.compact-targets .target-card { grid-template-rows: auto auto 1fr auto auto; }
+.compact-targets .target-value { font-size: clamp(1.375rem, 4vw, 2rem); }
+.pack-add-actions .button { padding-inline: 9px; }
+.refill-bottle-field { grid-column: 1 / -1; }
+#kit-title, .kit-card, .kit-card :is(input, button, select, summary), #refill-title { scroll-margin-top: 112px; }
+.kit-card:focus { outline: 3px solid var(--focus); outline-offset: 3px; }
+.pack-suggestion { display: flex; flex-wrap: wrap; gap: 0 var(--space-related); align-items: center; color: var(--muted); font-size: .875rem; }
+.exact-target { margin-top: var(--space-small); max-width: 16rem; }
+.target-panel + .disclosure { padding-block: 4px; border-top: 1px solid var(--line); }
+.inline-recipe .ingredients > div { padding-block: 4px; font-size: .875rem; }
+#refill-title ~ .button { justify-self: start; }
+.prep-list { display: grid; gap: var(--space-small); margin: 0; padding: 0; list-style: none; }
+.prep-list:empty { display: none; }
+.prep-row { border: 1px solid var(--line); border-radius: var(--control-radius); background: var(--surface); overflow-wrap: anywhere; }
+.prep-row[data-checked="true"] { border-color: var(--control); background: var(--accent-subtle); }
+.prep-row .checkbox-field { padding: var(--space-small) var(--space-related); }
+.prep-details { display: grid; gap: var(--space-small); margin: 0 var(--space-related) var(--space-related) 39px; font-size: .875rem; }
+.prep-details .ingredients { max-width: 32rem; }
+.prep-details .mix-steps ol { color: var(--muted); }
+.pack-breakdown { display: flex; flex-wrap: wrap; gap: var(--space-small) var(--space-section); }
+.pack-breakdown dt { color: var(--muted); font-size: .875rem; }
+.pack-breakdown dd { font-weight: 700; }
+.rhythm-food { margin-block: 0; padding-inline-start: 1.25rem; line-height: 1.5; }
+.refill-note { display: grid; gap: var(--space-small); font-size: .875rem; }
 
 .preset-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr)); gap: var(--space-small); }
 .preset-grid label { position: relative; min-width: 0; cursor: pointer; }
@@ -519,8 +573,8 @@ input[aria-invalid="true"], [data-validated="true"] input[type="number"]:invalid
   .workspace-grid { grid-template-columns: minmax(0, 1.18fr) minmax(0, 1fr); gap: clamp(24px, 5vw, 56px); margin-top: 32px; }
   .ride-setup-grid { grid-template-columns: minmax(0, 1.06fr) minmax(0, .94fr); gap: 30px; }
   .ride-kit-grid { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 30px; }
-  .packing-overview { grid-template-columns: minmax(0, 1fr) minmax(15rem, .48fr); gap: 30px; }
-  .packing-overview .portion { display: flex; align-items: center; justify-content: space-between; gap: var(--space-related); }
+  .target-grid { gap: var(--space-group); }
+  .target-card, .kit-card { padding: var(--space-group); }
 }
 @media (max-width: 47.99em) {
   .ride-welcome { min-height: clamp(212px, 52vw, 300px); }
@@ -532,4 +586,6 @@ input[aria-invalid="true"], [data-validated="true"] input[type="number"]:invalid
 @media (max-width: 24em) {
   .topbar-inner { min-height: 56px; }
   .topbar nav { gap: 8px; }
+  .kit-card .packaged-row { grid-template-columns: minmax(0, 1fr); }
+  .fields.recipe-controls { grid-template-columns: minmax(0, 1fr); }
 }

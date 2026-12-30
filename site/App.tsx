@@ -1,37 +1,19 @@
 import { useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { Recipe } from "./mix.ts";
 import { RidePlanner } from "./RidePlanner";
 import { RecipeBench } from "./RecipeBench";
 import "./styles.css";
 
 type View = "guide" | "bench";
-export interface RecipeEdit {
-  recipe: Recipe;
-  apply: (recipe: Recipe) => void;
-}
-
 function App() {
   const [view, setView] = useState<View>("guide");
-  const [recipeEdit, setRecipeEdit] = useState<RecipeEdit | null>(null);
   const focusRequest = useRef<number | undefined>(undefined);
 
   function showView(next: View, focusId = next === "guide" ? "guide" : "bench-title") {
     if (next === view) return;
-    if (next === "guide") setRecipeEdit(null);
     setView(next);
     if (focusRequest.current !== undefined) cancelAnimationFrame(focusRequest.current);
     focusRequest.current = requestAnimationFrame(() => document.getElementById(focusId)?.focus());
-  }
-
-  function editRecipe(recipe: Recipe, apply: RecipeEdit["apply"]) {
-    setRecipeEdit({ recipe, apply });
-    showView("bench");
-  }
-
-  function applyRecipe(recipe: Recipe) {
-    recipeEdit?.apply(recipe);
-    showView("guide", "guide-results");
   }
 
   return (
@@ -51,10 +33,9 @@ function App() {
       </header>
 
       <main id="workspace" tabIndex={-1}>
-        <RidePlanner hidden={view !== "guide"} onEditRecipe={editRecipe} />
+        <RidePlanner hidden={view !== "guide"} onJourneyPop={() => setView("guide")} />
         <div className="shell workspace" hidden={view !== "bench"}>
-          <RecipeBench hidden={view !== "bench"} edit={recipeEdit} onApply={applyRecipe}
-            onBack={() => showView("guide", "guide-results")} />
+          <RecipeBench />
         </div>
       </main>
 
