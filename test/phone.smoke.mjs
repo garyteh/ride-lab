@@ -31,6 +31,7 @@ test("a phone rider can build against live targets, pack, save and reuse the kit
   await page.getByLabel("Ride hours").fill("3");
   await page.getByText("Start time and weather Optional", { exact: true }).click();
   await page.getByRole("button", { name: "Enter weather manually" }).click();
+  await page.locator("#ride-temperature:focus").waitFor();
   await page.getByLabel("Low temperature").fill("20");
   await build();
   await page.locator("#pack-title:focus").waitFor();

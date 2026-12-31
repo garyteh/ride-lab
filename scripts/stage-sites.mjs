@@ -1,9 +1,9 @@
-import { copyFile, mkdir } from "node:fs/promises";
+import { access, copyFile, cp, mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const files = [
+const appFiles = [
   ".gitignore",
   "package.json",
   "package-lock.json",
@@ -35,24 +35,35 @@ const files = [
   "site/ride-draft.ts",
   "site/ride-packing.ts",
   "site/useWeather.ts",
-  "test/calculators.test.mjs",
-  "test/ingredient-recipes.test.mjs",
-  "test/ride-draft.test.mjs",
-  "test/features.smoke.mjs",
-  "test/phone.smoke.mjs",
 ];
 
-const [directory, ...extra] = process.argv.slice(2);
-if (!directory || extra.length) {
+const [mode, directory, option, ...extra] = process.argv.slice(2);
+const afterBuild = mode === "ci" && option === "--after-build";
+if (!directory || !["sites", "ci"].includes(mode) || (option !== undefined && !afterBuild) || extra.length) {
   console.error("Usage: npm run stage:sites -- <new-directory>");
+  console.error("       npm run stage:ci -- <new-directory>");
+  console.error("       npm run stage:ci -- <built-directory> --after-build");
   process.exitCode = 1;
 } else {
   const target = resolve(directory);
-  await mkdir(target);
-  for (const name of files) {
-    const destination = resolve(target, name);
-    await mkdir(dirname(destination), { recursive: true });
-    await copyFile(resolve(root, name), destination);
+  if (afterBuild) {
+    await access(resolve(target, "dist/index.html"));
+  } else {
+    await mkdir(target);
+    for (const name of appFiles) {
+      const destination = resolve(target, name);
+      await mkdir(dirname(destination), { recursive: true });
+      await copyFile(resolve(root, name), destination);
+    }
+    console.log(`Prepared ${appFiles.length} app files in ${target}`);
   }
-  console.log(`Prepared ${files.length} source files in ${target}`);
+
+  if (mode === "ci") {
+    await cp(resolve(root, "test"), resolve(target, "test"), {
+      recursive: true,
+      force: false,
+      errorOnExist: true,
+    });
+    console.log(`Copied the test directory into ${target}`);
+  }
 }
