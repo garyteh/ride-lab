@@ -32,6 +32,8 @@ Start with the [recipe and intake rules](docs/fuel-lab-recipe-rules.md). They co
 
 ## Publish through ChatGPT Sites
 
+GitHub Actions tests and builds the staged release on pull requests targeting `main` and pushes to `main`. Successful `main` runs attach `dist/` as a build artifact named for the commit. To release Fuel Lab, ask Codex to publish the passing `main` revision to the existing Site.
+
 Prepare the source in a new, separate directory. Review the staging allowlist when adding public source files, assets, or tests.
 
 ```sh

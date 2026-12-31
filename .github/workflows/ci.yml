@@ -1,0 +1,41 @@
+name: Ride Lab CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Test and build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 22
+
+      - name: Stage release source
+        run: npm run stage:sites -- "$RUNNER_TEMP/ride-lab-source"
+
+      - name: Install and check staged release
+        working-directory: ${{ runner.temp }}/ride-lab-source
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npm run check
+
+      - name: Upload production build
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ride-lab-${{ github.sha }}
+          path: ${{ runner.temp }}/ride-lab-source/dist/
+          if-no-files-found: error
