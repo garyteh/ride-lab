@@ -229,7 +229,8 @@ test("recipes accept zero targets and reject missing, negative and overflowing i
 test("fuel guidance changes at the duration thresholds and with effort", () => {
   const input = { temperature: null, humidity: null, fuelTarget: null, waterTarget: null };
   const cases = [
-    [44, "hard", [0, 0]], [45, "steady", [0, 15]], [74, "hard", [0, 30]],
+    [44, "hard", [0, 0]], [45, "steady", [0, 15]], [59, "hard", [0, 30]],
+    [60, "steady", [40, 55]], [74, "hard", [45, 60]],
     [75, "easy", [30, 40]], [75, "steady", [40, 55]], [149, "hard", [45, 60]],
     [150, "easy", [45, 55]], [150, "steady", [55, 65]], [150, "hard", [70, 80]],
   ];

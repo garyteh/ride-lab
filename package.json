@@ -17,6 +17,7 @@
     "stage:sites": "node scripts/stage-sites.mjs"
   },
   "dependencies": {
+    "javascript-lp-solver": "1.2.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },

@@ -26,6 +26,10 @@ Open the local address printed by Vite. To verify the project, run `npm run chec
 
 Start each task in a fresh worktree on a short-lived branch from local `main`. Follow [AGENTS.md](AGENTS.md) for local review, merge, cleanup, and test-first guidance.
 
+## Change a recipe or intake rule
+
+Start with the [recipe and intake rules](docs/fuel-lab-recipe-rules.md). They cover hourly targets, ingredient and blend arithmetic, kitchen procedures, outputs and worked cases. Use the existing evidence for changes it already supports. For a new or changed label, update the exact record in `site/ingredient-catalogue.ts` with its source, basis and date. Follow the reference’s change checklist to update the relevant fixture and verify the recipe or ride result.
+
 ## Publish through ChatGPT Sites
 
 Prepare the source in a new, separate directory. Review the staging allowlist when adding public source files, assets, or tests.
@@ -35,7 +39,7 @@ ride_lab_release="$(mktemp -d)"
 npm run stage:sites -- "$ride_lab_release/source"
 ```
 
-From the staged directory, install dependencies with `npm ci` and run `npm run check`. Review the staged source and built `dist/` before sending files to Sites. The allowlist includes code, assets, the lockfile, and synthetic checks. The local research report and Git history stay in Ride Lab.
+From the staged directory, install dependencies with `npm ci` and run `npm run check`. Review the staged source and built `dist/` before sending files to Sites. The allowlist includes code, assets, the lockfile, and synthetic checks. Git history stays in the local repository.
 
 For a first release, use the ChatGPT Sites workflow from the staged source and set its hosting manifest to the returned project ID and static directory `dist`. For later releases, open the existing Site's dedicated source checkout with the Sites workflow. Apply the reviewed public files there, delete any obsolete public files deliberately, and preserve its hosting manifest and project ID. Sites can commit and sync its dedicated source repository during publication. Your local `main` has its own commit workflow.
 

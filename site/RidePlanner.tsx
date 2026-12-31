@@ -3,11 +3,13 @@ import type { ChangeEvent, FormEvent } from "react";
 import { durationText, number } from "./format";
 import { defaultRiderKg, effortPercent } from "./guide-model.ts";
 import { numeric } from "./mix.ts";
+import type { Recipe } from "./mix.ts";
+import type { RecipeEdit } from "./recipe-edit";
 import { PackBuilder } from "./PackBuilder";
 import { PackingResults } from "./PackingResults";
-import { blankRide, estimateFor, initialRide, isRideStage, rideMinutes, rideTargets, storeRide } from "./ride-draft";
+import { blankRide, estimateFor, initialRide, isRideStage, newContainer, rideMinutes, rideTargets, storeRide } from "./ride-draft";
 import type { RideDraft, RideFields, RideStage } from "./ride-draft";
-import { packRide, prepItems } from "./ride-packing";
+import { containerName, packRide, prepItems, recipeSettings } from "./ride-packing";
 import { useWeather } from "./useWeather";
 import { WeatherFields } from "./WeatherFields";
 
@@ -20,9 +22,16 @@ function focus(id: string) {
   requestAnimationFrame(() => document.getElementById(id)?.focus());
 }
 
+function rideSetup(form: RideFields, minutes = rideMinutes(form), conditions?: Parameters<typeof rideTargets>[2]) {
+  return rideTargets({
+    ...form, fuelTarget: "", waterTarget: "", sodiumTarget: "", toleratedCarbs: "",
+  }, minutes, conditions);
+}
+
 function validStage(ride: RideDraft, stage: RideStage): RideStage {
-  if (stage === "ride" || rideTargets(ride.form).error) return "ride";
-  return stage === "review" && packRide(ride, rideMinutes(ride.form)).issues.length ? "pack" : stage;
+  if (stage === "ride" || rideSetup(ride.form).error) return "ride";
+  const targets = rideTargets(ride.form);
+  return stage === "review" && (targets.error || packRide(ride, targets.advice?.intakeMinutes).issues.length) ? "pack" : stage;
 }
 
 function samePlan(first: RideDraft, second: RideDraft | null) {
@@ -35,7 +44,9 @@ function toggleCheck(ride: RideDraft, id: string, checked: boolean) {
   return { ...ride, checked: checked ? [...items, id] : items };
 }
 
-export function RidePlanner({ hidden, onJourneyPop }: { hidden: boolean; onJourneyPop: () => void }) {
+export function RidePlanner({ hidden, onJourneyPop, recipeToPack, onRecipeHandled }: {
+  hidden: boolean; onJourneyPop: () => void; recipeToPack: { recipe: Recipe; edit?: RecipeEdit } | null; onRecipeHandled: () => void;
+}) {
   const [initial] = useState(initialRide);
   const [draft, setDraft] = useState(initial.draft);
   const [saved, setSaved] = useState(initial.saved);
@@ -48,10 +59,13 @@ export function RidePlanner({ hidden, onJourneyPop }: { hidden: boolean; onJourn
   const [showPackError, setShowPackError] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [kitUndo, setKitUndo] = useState<RideDraft | null>(null);
+  const [recipeDestination, setRecipeDestination] = useState("");
   const ride = (viewingSaved && opened) || draft;
   const stage = viewingSaved ? openedStage : draftStage;
   const { form } = ride;
   const relativeFtp = form.ftpUnit === "wattsPerKg";
+  const estimateMethod = form.estimateMethod ?? "ftp";
+  const needsFtp = estimateMethod === "ftp" || (estimateMethod === "power" && form.plannedPowerUnit === "percent");
   const ftpField = relativeFtp ? "ftpWattsPerKg" : "ftpWatts";
   const distanceKm = numeric(form.distance);
   const ftp = numeric(form[ftpField]);
@@ -64,13 +78,17 @@ export function RidePlanner({ hidden, onJourneyPop }: { hidden: boolean; onJourn
     ride.forecast?.mode === form.locationMode ? ride.forecast : undefined;
   const conditions = stage === "review" ? forecast?.conditions ?? null : weather.conditions;
   const targets = rideTargets(form, minutes, conditions);
-  const pack = packRide(ride, minutes, targets.advice?.waterRate);
-  const rideError = showRideError ? targets.error : undefined;
+  const setup = rideSetup(form, minutes, conditions);
+  const intakeMinutes = targets.advice?.intakeMinutes ?? minutes;
+  const pack = packRide(ride, intakeMinutes, targets.advice?.waterRate, targets.advice);
+  const rideError = showRideError ? setup.error : undefined;
   const packError = targets.error || (showPackError ? pack.issues[0]?.message : undefined);
   const estimatePrompt = !(distanceKm > 0) ? "Enter your distance to see an estimate." :
-    !(ftp > 0) ? "Enter a positive FTP to see an estimate." :
-      relativeFtp && !(riderKg > 0) ? "Enter your weight to convert W/kg to watts." :
-        "Check the distance, climbing, FTP and your weight.";
+    estimateMethod === "pace" ? "Enter a positive average moving speed." :
+    needsFtp && !(ftp > 0) ? "Enter a positive FTP to see an estimate." :
+    needsFtp && relativeFtp && !(riderKg > 0) ? "Enter your weight to convert W/kg to watts." :
+    estimateMethod === "power" && !(numeric(form.plannedPower) > 0) ? "Enter your expected average power." :
+      "Check the distance, climbing, power and your weight.";
   const initialRoute = useRef({ saved: viewingSaved, stage });
   const openedChanged = opened != null && !samePlan(opened, saved);
 
@@ -155,11 +173,36 @@ export function RidePlanner({ hidden, onJourneyPop }: { hidden: boolean; onJourn
     focus("ride-hours");
   }
 
+  function addBenchRecipe() {
+    if (!recipeToPack || !recipeDestination) return;
+    const { recipe, edit } = recipeToPack;
+    const selected = ride.containers.find(container => container.id === recipeDestination &&
+      container.kind === recipe.kind && (container.volume ?? 0) >= recipe.volume);
+    if (!selected && recipeDestination !== "new") return;
+    const container = selected ?? newContainer(recipe.kind, Math.ceil(recipe.volume));
+    const replacement = {
+      ...container, fill: recipe.kind === "drink" ? "drink" as const : undefined,
+      packedMl: String(recipe.volume), settings: recipeSettings({ ...container, settings: undefined }, recipe),
+      plannedMl: selected?.plannedMl && numeric(selected.plannedMl) <= recipe.volume ? selected.plannedMl : undefined,
+      ingredientRecipe: edit,
+    };
+    updatePack(previous => ({
+      ...previous,
+      containers: selected ? previous.containers.map(item => item.id === selected.id ? replacement : item) :
+        [...previous.containers, replacement],
+      overrides: { ...previous.overrides, [container.id]: recipe },
+    }));
+    onRecipeHandled();
+    setRecipeDestination("");
+    if (stage === "review") goTo("pack");
+    setFeedback("Recipe added to your pack.");
+  }
+
   function build(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (targets.error) {
+    if (setup.error) {
       setShowRideError(true);
-      focus(minutes ? "ride-error" : "ride-hours");
+      focus(minutes && form.intakeMinutes && numeric(form.intakeMinutes) < minutes ? "ride-intake-window" : minutes ? "ride-error" : "ride-hours");
     } else goTo("pack");
   }
 
@@ -289,6 +332,20 @@ export function RidePlanner({ hidden, onJourneyPop }: { hidden: boolean; onJourn
             {saved && <button type="button" className="inline-button" onClick={startAnotherRide}>Start another ride</button>}
           </div>
         </div>
+        {recipeToPack && <section className="form-section" aria-label="Use the bench recipe">
+          <label className="field" htmlFor="recipe-destination">Put the {number(recipeToPack.recipe.volume)} mL recipe in
+            <select id="recipe-destination" value={recipeDestination} onChange={event => setRecipeDestination(event.target.value)}>
+              <option value="">Choose a container</option>
+              {ride.containers.filter(item => item.kind === recipeToPack.recipe.kind && (item.volume ?? 0) >= recipeToPack.recipe.volume)
+                .map(item => <option key={item.id} value={item.id}>{containerName(item, ride.containers)} · {item.volume} mL</option>)}
+              <option value="new">New {recipeToPack.recipe.kind === "gel" ? "flask" : "bottle"}</option>
+            </select>
+          </label>
+          <div className="guide-actions">
+            <button type="button" className="button primary" disabled={!recipeDestination} onClick={addBenchRecipe}>Apply recipe</button>
+            <button type="button" className="button outline" onClick={() => { onRecipeHandled(); setRecipeDestination(""); }}>Cancel</button>
+          </div>
+        </section>}
         {viewingSaved && openedChanged && <div className="kit-heading saved-edit-status">
           <p className="microcopy">Unsaved edits to the opened plan.</p>
           <button type="button" className="inline-button" onClick={discardSavedEdits}>Discard saved-plan edits</button>
@@ -310,6 +367,14 @@ export function RidePlanner({ hidden, onJourneyPop }: { hidden: boolean; onJourn
                   </label>
                 </div>
               </fieldset>
+              <details className="disclosure" open={Boolean(form.intakeMinutes)}>
+                <summary>Intake window</summary>
+                <label className="field" htmlFor="ride-intake-window">Elapsed intake window
+                  <span className="input-unit"><input id="ride-intake-window" type="number" min="1" step="1" value={form.intakeMinutes ?? ""}
+                    placeholder="Uses moving time" onChange={event => update({ intakeMinutes: event.target.value })} /><span>min</span></span>
+                </label>
+                <p className="microcopy">Leave blank to use moving time. If you include stops, enter the full length of the intake window.</p>
+              </details>
               <div className="field">
                 <label htmlFor="ride-effort">Effort</label>
                 <select id="ride-effort" {...bind("effort")}>
@@ -320,16 +385,36 @@ export function RidePlanner({ hidden, onJourneyPop }: { hidden: boolean; onJourn
               </div>
               <details className="disclosure" open={estimating} onToggle={event => setEstimating(event.currentTarget.open)}>
                 <summary>Estimate my time</summary>
+                <label className="field">Estimate from
+                  <select value={estimateMethod} onChange={event => update({ estimateMethod: event.target.value as RideFields["estimateMethod"] })}>
+                    <option value="ftp">FTP and effort</option><option value="power">Planned power</option><option value="pace">Average moving speed</option>
+                  </select>
+                </label>
                 <div className="fields two">
                   <label className="field">Distance
                     <span className="input-unit"><input id="ride-distance" type="number" min="0" step="any" {...bind("distance")} /><span>km</span></span>
                   </label>
-                  <label className="field">Total climbing
+                  {estimateMethod !== "pace" && <label className="field">Total climbing
                     <span className="input-unit"><input id="ride-climbing" type="number" min="0" step="any" placeholder="Optional"
                       {...bind("climbing")} /><span>m</span></span>
-                  </label>
+                  </label>}
                 </div>
-                <div className="field">
+                {estimateMethod === "pace" && <label className="field">Average moving speed
+                  <span className="input-unit"><input type="number" min="0" step="any" value={form.movingSpeed ?? ""}
+                    onChange={event => update({ movingSpeed: event.target.value })} /><span>km/h</span></span>
+                </label>}
+                {estimateMethod === "power" && <div className="field">
+                  <label htmlFor="planned-power">Planned average power</label>
+                  <div className="ftp-input">
+                    <input id="planned-power" type="number" min="0" step="any" value={form.plannedPower ?? ""}
+                      onChange={event => update({ plannedPower: event.target.value })} />
+                    <select aria-label="Planned power unit" value={form.plannedPowerUnit ?? "watts"}
+                      onChange={event => update({ plannedPowerUnit: event.target.value as RideFields["plannedPowerUnit"] })}>
+                      <option value="watts">Watts</option><option value="percent">% FTP</option>
+                    </select>
+                  </div>
+                </div>}
+                {needsFtp && <div className="field">
                   <div className="ftp-label">
                     <label htmlFor="ftp-value">FTP</label>
                     <details className="estimate-help" onBlur={event => {
@@ -338,7 +423,7 @@ export function RidePlanner({ hidden, onJourneyPop }: { hidden: boolean; onJourn
                       if (event.key === "Escape") event.currentTarget.open = false;
                     }}>
                       <summary aria-label="Estimate assumptions"><span aria-hidden="true">?</span></summary>
-                      <p>Uses {easier}–{harder}% of your FTP (functional threshold power) on paved roads in calm wind, with 10 kg for bike and gear.
+                      <p>{estimateMethod === "ftp" ? `Uses ${easier}–${harder}% of your FTP (functional threshold power)` : "Uses your chosen percentage of FTP"} on paved roads in calm wind, with 10 kg for bike and gear.
                         {!relativeFtp && ` Uses ${riderKg > 0 ? riderKg : defaultRiderKg} kg for the rider.`}
                         {" "}Climbing is averaged across the route. Leave climbing blank for a flat estimate.</p>
                     </details>
@@ -349,11 +434,11 @@ export function RidePlanner({ hidden, onJourneyPop }: { hidden: boolean; onJourn
                       <option value="watts">Watts</option><option value="wattsPerKg">W/kg</option>
                     </select>
                   </div>
-                </div>
-                <label className="field">Your weight
+                </div>}
+                {estimateMethod !== "pace" && <label className="field">Your weight
                   <span className="input-unit"><input id="rider-weight" type="number" min="0" step="any" inputMode="decimal"
-                    placeholder={relativeFtp ? "Required for W/kg" : "Optional"} {...bind("riderKg")} /><span>kg</span></span>
-                </label>
+                    placeholder={needsFtp && relativeFtp ? "Required for W/kg" : "Optional"} {...bind("riderKg")} /><span>kg</span></span>
+                </label>}
                 <div className="time-estimate">
                   <p role="status">{estimate ? <>Estimated moving time <strong>{durationText(estimate.low)}
                     {estimate.low !== estimate.high && ` to ${durationText(estimate.high)}`}</strong></> : estimatePrompt}</p>
@@ -379,7 +464,7 @@ export function RidePlanner({ hidden, onJourneyPop }: { hidden: boolean; onJourn
             <button type="button" className="button outline" onClick={() => goTo("ride")}>Edit ride</button>
           </header>
           {targets.error && <p className="message error" role="alert">{targets.error}</p>}
-          <PackBuilder ride={ride} pack={pack} advice={targets.advice} minutes={minutes}
+          <PackBuilder ride={ride} pack={pack} advice={targets.advice} minutes={intakeMinutes}
             onChange={updatePack} updateForm={update} canReuse={Boolean(saved && !viewingSaved)} onReuse={reuseKit} onUndo={kitUndo && !viewingSaved ? undoKit : undefined} feedback={feedback} />
           <p id="pack-issues" className="message error" role="alert" tabIndex={-1} hidden={!showPackError || !packError}>{packError}</p>
           <div className="guide-actions">
@@ -402,7 +487,7 @@ export function RidePlanner({ hidden, onJourneyPop }: { hidden: boolean; onJourn
             </div>
           </header>
           <p className="feedback" role="status">{feedback || (samePlan(ride, saved) ? "Saved packing plan." : "")}</p>
-          {targets.advice && minutes ? <PackingResults pack={pack} advice={targets.advice} minutes={minutes}
+          {targets.advice && intakeMinutes ? <PackingResults pack={pack} advice={targets.advice} minutes={intakeMinutes}
             checked={ride.checked ?? []} onCheck={checkItem} /> : <p className="message error">{targets.error}</p>}
 
         </section>}

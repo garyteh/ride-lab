@@ -18,10 +18,11 @@ Ride Lab hosts public cycling tools on ChatGPT Sites. Fuel Lab plans rides and c
 
 ## Fuel Lab behavior
 
+- Before changing recipe amounts, ingredients, mixing instructions, nutrition targets or related outputs, read [Fuel Lab recipe and intake rules](docs/fuel-lab-recipe-rules.md). Use its equations, unit conventions and worked checks. Ground changes to label values or evidence in the exact public source. Keep the rule and its verification in sync.
 - Preserve **Ride details → Build your pack → Ride summary**, with live targets and packing together. Preserve the editable FTP-based moving-time estimate, manual weather fallback, optional fine-tuning, and carry-water-first advice. Distinguish packed volume from planned intake. Gel adds carbs and zero drinking fluid. Count selected snacks.
 - Preserve `fuel-lab-guided-v1` compatibility and test storage changes with a pre-change draft and saved plan. Keep the public origin when updating the Site.
 
 ## Release and privacy
 
-- Keep the original `diy-endurance-mix-report.md` and Git history local. Use published sources and synthetic rides in public files, tests, and external AI tools.
+- Keep Git history local. Cite public sources in the repo harness and use synthetic rides in public files, tests, and external AI tools. Keep private research links and personal ride data out of the harness.
 - Use the README's release procedure to stage, check, and review the public source and build. Ask before creating a GitHub repository, publishing, or changing the Site audience.
