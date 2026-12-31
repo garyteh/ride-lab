@@ -71,6 +71,7 @@ test("the builder validates amounts and separates spares, flask gel and sodium",
   await page.getByLabel("Ride hours").fill("4");
   await weather(page);
   await page.getByRole("button", { name: "Enter weather manually" }).click();
+  await page.locator("#ride-temperature:focus").waitFor();
   await page.getByLabel("Low temperature").fill("20");
   await page.getByLabel("Low humidity").fill("101");
   await build(page);
@@ -602,6 +603,7 @@ test("approved browser location can retry a forecast and recover with manual wea
   await page.getByLabel("Ride start time").fill("2026-01-03T09:00");
   await page.getByText("That ride time is outside the available forecast. Enter conditions manually.").waitFor();
   await page.getByRole("button", { name: "Enter weather manually" }).click();
+  await page.locator("#ride-temperature:focus").waitFor();
   await page.getByLabel("Low temperature").fill("19");
   await page.getByLabel("High temperature").fill("24");
   await page.getByLabel("Low humidity").fill("45");
@@ -624,6 +626,7 @@ test("approved browser location can retry a forecast and recover with manual wea
 
   await editRide(page);
   await page.getByRole("button", { name: "Use a forecast" }).click();
+  await page.locator("#ride-town:focus").waitFor();
   const town = page.getByRole("combobox", { name: "Town or postcode" });
   await page.route("https://geocoding-api.open-meteo.com/**", route => route.fulfill({ json: {} }), { times: 1 });
   await town.fill("Example Town");
