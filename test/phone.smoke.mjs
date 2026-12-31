@@ -47,7 +47,7 @@ test("a phone rider can build against live targets, pack, save and reuse the kit
   await page.getByRole("button", { name: "Find food to cover 180 g" }).click();
   await page.locator("select[id^='food-product-']:focus").waitFor();
   await live.getByText("180 g to add").waitFor();
-  await page.getByRole("group", { name: "Gel or snack 1" }).getByLabel("Gel or snack", { exact: true }).selectOption("maurten-100");
+  await page.getByRole("group", { name: "Gel or snack 1" }).getByLabel("Gel or snack", { exact: true }).selectOption("maurten-gel-100");
   await live.getByText("155 g to add").waitFor();
 
   await page.getByRole("button", { name: "Add bottle" }).click();
@@ -62,7 +62,7 @@ test("a phone rider can build against live targets, pack, save and reuse the kit
   await page.getByText("Edit bottle 2 recipe", { exact: true }).click();
 
   const gel = page.getByRole("group", { name: "Gel or snack 1" });
-  await gel.getByLabel("Gel or snack", { exact: true }).selectOption("maurten-100");
+  await gel.getByLabel("Gel or snack", { exact: true }).selectOption("maurten-gel-100");
   await gel.getByLabel("Servings", { exact: true }).fill("3");
   await live.getByText("60 g to add").waitFor();
   await page.getByRole("button", { name: "Add gel or snack" }).click();
@@ -73,7 +73,7 @@ test("a phone rider can build against live targets, pack, save and reuse the kit
   await snack.getByLabel("Carbs per serving").fill("20");
   assert.match(await live.innerText(), /180 \/ 180 g[\s\S]*1\.5 \/ 1\.5 L/);
   await page.getByText("About these estimates", { exact: true }).click();
-  await page.getByText(/60 mg known.*Some amounts are unknown/).waitFor();
+  await page.getByText(/0 mg known.*Some amounts are unknown/).waitFor();
 
   await page.setViewportSize({ width: 320, height: 700 });
   assert.equal(await page.evaluate(() => innerWidth), 320);
@@ -87,10 +87,10 @@ test("a phone rider can build against live targets, pack, save and reuse the kit
   await checklist.getByRole("checkbox", { name: "Mix bottle 2 · 750 mL" }).waitFor();
   await checklist.getByText("30 g", { exact: true }).waitFor();
   await checklist.getByText("15 g", { exact: true }).waitFor();
-  await checklist.getByRole("checkbox", { name: "Pack 3 × Maurten Gel 100" }).waitFor();
+  await checklist.getByRole("checkbox", { name: "Pack 3 × Maurten Gel 100 (40 g)" }).waitFor();
   await checklist.getByRole("checkbox", { name: "Pack 3 × Chews" }).waitFor();
   assert.equal(await checklist.getByText("1,500 mL · 180 g carbs", { exact: true }).count(), 2);
-  await page.getByText("Alternate one serving of Maurten Gel 100 with one serving of Chews.").waitFor();
+  await page.getByText("Alternate one serving of Maurten Gel 100 (40 g) with one serving of Chews.").waitFor();
   await page.getByText(/125 mL from Bottle 1 .*125 mL from Bottle 2/).waitFor();
   await noOverflow();
 

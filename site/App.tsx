@@ -2,11 +2,14 @@ import { useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { RidePlanner } from "./RidePlanner";
 import { RecipeBench } from "./RecipeBench";
+import type { Recipe } from "./mix.ts";
+import type { RecipeEdit } from "./recipe-edit";
 import "./styles.css";
 
 type View = "guide" | "bench";
 function App() {
   const [view, setView] = useState<View>("guide");
+  const [recipeToPack, setRecipeToPack] = useState<{ recipe: Recipe; edit?: RecipeEdit } | null>(null);
   const focusRequest = useRef<number | undefined>(undefined);
 
   function showView(next: View, focusId = next === "guide" ? "guide" : "bench-title") {
@@ -33,9 +36,13 @@ function App() {
       </header>
 
       <main id="workspace" tabIndex={-1}>
-        <RidePlanner hidden={view !== "guide"} onJourneyPop={() => setView("guide")} />
+        <RidePlanner hidden={view !== "guide"} onJourneyPop={() => setView("guide")}
+          recipeToPack={recipeToPack} onRecipeHandled={() => setRecipeToPack(null)} />
         <div className="shell workspace" hidden={view !== "bench"}>
-          <RecipeBench />
+          <RecipeBench onUseRecipe={(recipe, edit) => {
+            setRecipeToPack({ recipe, edit });
+            showView("guide", "recipe-destination");
+          }} />
         </div>
       </main>
 

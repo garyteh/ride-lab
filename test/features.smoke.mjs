@@ -90,7 +90,8 @@ test("the builder validates amounts and separates spares, flask gel and sodium",
   await bottle.getByLabel("What will you add for sodium?").selectOption("citrate");
   await page.getByText(/Some amounts are unknown/).waitFor();
   await bottle.getByLabel("What does the packet say?").selectOption("dihydrate");
-  await page.getByText("375 mg known").waitFor();
+  await bottle.getByText(/weight assumes zero sodium from maltodextrin/).waitFor();
+  await page.getByText(/375 mg known.*Some amounts are unknown/).waitFor();
   await page.getByText("Fill amount and spares", { exact: true }).click();
   await page.getByLabel("Planned drinking").fill("500");
   await page.getByRole("button", { name: "Add gel flask" }).click();
@@ -99,6 +100,8 @@ test("the builder validates amounts and separates spares, flask gel and sodium",
   await page.getByText("Bring plain water to take with your gels.").waitFor();
   await review(page);
   const totals = page.getByLabel("Packed and planned totals");
+  const gelPrep = page.locator(".prep-row").filter({ has: page.getByRole("checkbox", { name: /Mix gel flask 1/ }) });
+  await gelPrep.getByText("Use clean equipment and potable water.", { exact: true }).waitFor();
   await totals.getByText("750 mL · 135 g carbs").waitFor();
   await totals.getByText("500 mL · 45 g carbs").waitFor();
   await page.getByText(/250 mL spare/).waitFor();
@@ -134,6 +137,13 @@ test("the recipe bench supports custom mixes, sodium forms and clipboard fallbac
   await page.getByLabel("Sodium target").fill("600");
   await page.getByText("300 mg sodium target per bottle").waitFor();
   await page.getByText("Check the label or supplier specification for the citrate form or sodium per gram.").waitFor();
+  await page.getByLabel("Recipe mode").selectOption("check");
+  const unresolved = page.getByRole("group", { name: "Ingredient 3" });
+  assert.equal(await unresolved.getByLabel("Ingredient", { exact: true }).inputValue(), "citrate-unknown");
+  assert.equal(await unresolved.getByLabel("Amount used").inputValue(), "");
+  assert.equal(await page.getByRole("button", { name: "Copy recipe" }).isDisabled(), true);
+  await page.getByLabel("Recipe mode").selectOption("preset");
+  await page.getByText("Fine-tune recipe", { exact: true }).click();
   await page.getByLabel("What does the packet say?").selectOption("anhydrous");
   await page.getByText("1.12 g", { exact: true }).waitFor();
   await page.getByLabel("What does the packet say?").selectOption("dihydrate");
@@ -143,7 +153,8 @@ test("the recipe bench supports custom mixes, sodium forms and clipboard fallbac
   const fallback = page.getByLabel("Recipe text");
   await fallback.waitFor();
   const copied = await fallback.inputValue();
-  assert.match(copied, /^500 mL sports drink\n40 g carbs · 8% carbs · 300 mg sodium target/m);
+  assert.match(copied, /^500 mL sports drink\n40 g carbs per batch\n8 g carbs per 100 mL\n300 mg sodium target per bottle/m);
+  assert.match(copied, /300.16 mg sodium from the weighed sodium ingredient/);
   assert.match(copied, /Table sugar: 40 g\nMaltodextrin: 0 g\nSodium citrate powder: 1.28 g/);
   assert.match(copied, /Top up to 500 mL finished volume and shake/);
 
@@ -154,9 +165,394 @@ test("the recipe bench supports custom mixes, sodium forms and clipboard fallbac
   await page.getByText("Everyday", { exact: true }).click();
   await page.getByLabel("Dose size").fill("30");
   await page.getByText("18 g carbs per 30 mL dose").waitFor();
+  await page.getByText("Use clean equipment and potable water.", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Copy recipe" }).click();
+  assert.match(await fallback.inputValue(), /Use clean equipment and potable water\.\nStir the carbohydrate powders/);
   await page.getByLabel("Dose size").fill("121");
   await page.getByRole("alert").getByText(/gel dose no larger than the flask/).waitFor();
   assert.equal(await page.getByRole("button", { name: "Copy recipe" }).isDisabled(), true);
+});
+
+test("the quick recipe card and copy show measured strength and nominal blend", { timeout: 20_000 }, async t => {
+  const page = await visit(t, () => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.reject(new Error("Unavailable")) } });
+  });
+  await page.setViewportSize({ width: 320, height: 760 });
+  await page.getByRole("button", { name: "Make a mix" }).click();
+  await page.getByLabel("What will you add for sodium?").selectOption("salt");
+  const card = page.getByRole("region", { name: "Your recipe" });
+  await card.getByText("6 g carbs per 100 mL (estimated)", { exact: true }).waitFor();
+  await card.getByText("498.31 mg sodium per L recorded subtotal", { exact: true }).waitFor();
+  await card.getByText(/Nominal glucose-to-fructose split · 2:1/).waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.getByRole("button", { name: "Copy recipe" }).click();
+  const text = await page.getByLabel("Recipe text").inputValue();
+  assert.match(text, /6 g carbs per 100 mL \(estimated\)/);
+  assert.match(text, /498.31 mg sodium per L recorded subtotal/);
+  assert.match(text, /Nominal glucose-to-fructose split · 2:1/);
+  await page.setViewportSize({ width: 1280, height: 760 });
+  await page.getByRole("radio", { name: /150 mL/ }).check();
+  await card.getByText("15 g carbs per 25 mL dose", { exact: true }).waitFor();
+  await card.getByText(/Nominal glucose-to-fructose split · 2:1/).waitFor();
+  assert.equal(await card.getByText(/carbs per 100 mL/).count(), 0);
+});
+
+test("a constrained bench recipe can be checked, packed and reopened at phone and desktop widths", { timeout: 30_000 }, async t => {
+  const page = await visit(t, () => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.reject(new Error("Unavailable")) } });
+  });
+  const noOverflow = async () => assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.getByLabel("Ride hours").fill("3");
+  await build(page);
+  await page.getByRole("button", { name: "Add bottle" }).click();
+  await page.getByRole("button", { name: "Make a mix" }).click();
+  await page.getByLabel("Recipe mode").selectOption("target");
+  await page.getByRole("button", { name: "Add ingredient" }).click();
+  const row = page.getByRole("group", { name: "Ingredient 1" });
+  await row.getByLabel("Ingredient", { exact: true }).selectOption("sucrose-pure");
+  await row.getByLabel("Available stock").fill("30");
+  await page.getByText("15 g carb short.").waitFor();
+  await row.getByLabel("Available stock").fill("60");
+  await page.getByText("Carb target covered.").waitFor();
+  const output = page.getByRole("region", { name: "Your recipe" });
+  await output.getByText("45 g", { exact: true }).waitFor();
+
+  for (const width of [320, 390, 1280]) {
+    await page.setViewportSize({ width, height: 780 });
+    await noOverflow();
+  }
+  await page.getByLabel("Recipe mode").selectOption("check");
+  assert.equal(await row.getByLabel("Amount used").inputValue(), "45");
+  await page.getByRole("button", { name: "Copy recipe" }).click();
+  assert.match(await page.getByLabel("Recipe text").inputValue(), /White sugar \(pure sucrose\): 45 g/);
+  await page.getByRole("button", { name: "Use in my pack" }).click();
+  await page.locator("#recipe-destination:focus").waitFor();
+  await page.locator("#recipe-destination").selectOption({ label: "Bottle 1 · 750 mL" });
+  await page.getByRole("button", { name: "Apply recipe" }).click();
+  await page.getByText("Recipe added to your pack.").waitFor();
+  await page.getByText("Fill amount and spares", { exact: true }).click();
+  await page.getByLabel("Planned drinking").fill("500");
+  await review(page);
+  await page.getByRole("checkbox", { name: "Mix bottle 1 · 750 mL" }).check();
+  await page.getByLabel("Packed and planned totals").getByText("500 mL · 30 g carbs").waitFor();
+  await page.getByRole("button", { name: "Save this packing plan" }).click();
+  await page.reload();
+  await page.getByRole("heading", { name: "Ride summary", exact: true }).waitFor();
+  assert.equal(await page.getByRole("checkbox", { name: "Mix bottle 1 · 750 mL" }).isChecked(), true);
+  await page.getByLabel("Packed and planned totals").getByText("500 mL · 30 g carbs").waitFor();
+  await page.setViewportSize({ width: 320, height: 780 });
+  await noOverflow();
+});
+
+test("editing a catalogue label basis does not rescale inherited values", { timeout: 20_000 }, async t => {
+  const page = await visit(t);
+  await page.getByRole("button", { name: "Make a mix" }).click();
+  await page.getByLabel("Recipe mode").selectOption("check");
+  await page.getByRole("button", { name: "Remove ingredient 2" }).click();
+  const row = page.getByRole("group", { name: "Ingredient 1" });
+  await row.getByLabel("Ingredient", { exact: true }).selectOption("maple-afcd");
+  await row.getByLabel("Amount used").fill("100");
+  const output = page.getByRole("region", { name: "Your recipe" });
+  await output.getByText(/89.1 g carbs estimated.*16 mg sodium estimated/).waitFor();
+  await row.getByRole("button", { name: "Use values from my label" }).click();
+  await row.getByLabel("Label basis amount").fill("200");
+  await output.getByText(/Unknown carbs · Pure maple syrup/).waitFor();
+  await output.getByText(/Unknown sodium · Pure maple syrup/).waitFor();
+  await row.getByLabel("Reported carbohydrate on this basis").fill("120");
+  await row.getByLabel("Elemental sodium on this basis").fill("40");
+  await output.getByText(/60 g carbs · 20 mg sodium per batch/).waitFor();
+  await row.getByLabel("Label basis amount").fill("250");
+  await output.getByText(/48 g carbs · 16 mg sodium per batch/).waitFor();
+  await row.getByLabel("Label basis unit").selectOption("g");
+  assert.equal(await row.getByLabel("Amount used").inputValue(), "");
+});
+
+test("switching ingredient units preserves the amount, stock and cost", { timeout: 20_000 }, async t => {
+  const page = await visit(t);
+  await page.setViewportSize({ width: 390, height: 760 });
+  await page.getByRole("button", { name: "Make a mix" }).click();
+  await page.getByLabel("Recipe mode").selectOption("check");
+  await page.getByRole("button", { name: "Remove ingredient 2" }).click();
+  const row = page.getByRole("group", { name: "Ingredient 1" });
+  await row.getByLabel("Ingredient", { exact: true }).selectOption("custom");
+  await row.getByLabel("Ingredient name").fill("Synthetic syrup");
+  await row.getByLabel("Reported carbohydrate on this basis").fill("50");
+  await row.getByLabel("Amount used").fill("40");
+  await row.getByText("Composition and preparation").click();
+  await row.getByLabel(/^Density/).fill("2");
+  await row.getByLabel("Quantity unit").selectOption("mL");
+  assert.equal(await row.getByLabel("Amount used").inputValue(), "20");
+  await page.getByRole("region", { name: "Your recipe" }).getByText(/20 g carbs ·/).waitFor();
+  await row.getByLabel("Quantity unit").selectOption("g");
+  assert.equal(await row.getByLabel("Amount used").inputValue(), "40");
+
+  await page.setViewportSize({ width: 1280, height: 760 });
+  await page.getByLabel("Recipe mode").selectOption("target");
+  await row.getByLabel("Calculate this amount").check();
+  await row.getByLabel("Available stock").fill("80");
+  await row.getByLabel("Cost per g").fill("0.1");
+  await row.getByLabel("Quantity unit").selectOption("mL");
+  assert.equal(await row.getByLabel("Available stock").inputValue(), "40");
+  assert.equal(await row.getByLabel("Cost per mL").inputValue(), "0.2");
+});
+
+test("recipe and snack labels preserve separately reported fibre and polyols", { timeout: 30_000 }, async t => {
+  const page = await visit(t);
+  await page.setViewportSize({ width: 320, height: 760 });
+  await page.getByLabel("Ride hours").fill("2");
+  await build(page);
+  await page.getByRole("button", { name: "Make a mix" }).click();
+  await page.getByLabel("Recipe mode").selectOption("check");
+  await page.getByRole("button", { name: "Remove ingredient 2" }).click();
+  await page.getByRole("button", { name: "Remove ingredient 1" }).click();
+  await page.getByRole("button", { name: "Add ingredient" }).click();
+  const row = page.getByRole("group", { name: "Ingredient 1" });
+  await row.getByLabel("Ingredient", { exact: true }).selectOption("custom");
+  await row.getByLabel("Ingredient name").fill("Synthetic powder");
+  await row.getByLabel("Label basis amount").fill("40");
+  await row.getByLabel("Reported carbohydrate on this basis").fill("30");
+  await row.getByLabel("Fibre on this basis").fill("3");
+  await row.getByLabel("Polyols on this basis").fill("20");
+  await row.getByLabel("Amount used").fill("20");
+  await row.getByText("Composition and preparation").click();
+  await row.getByLabel("Carbohydrate measure").selectOption("total_by_difference");
+  await row.getByLabel("Reported carbs include fibre").check();
+  await row.getByLabel("Reported carbs include polyols").check();
+  const output = page.getByRole("region", { name: "Your recipe" });
+  await output.getByText(/3.5 g carbs estimated/).waitFor();
+  await output.getByText(/10 g polyols/).waitFor();
+  await row.getByLabel("Carbohydrate measure").selectOption("available_without_polyols");
+  assert.equal(await row.getByLabel("Reported carbs include polyols").count(), 0);
+  await output.getByText(/13.5 g carbs ·/).waitFor();
+  await output.getByText(/10 g polyols/).waitFor();
+  for (const measure of ["sugars_only", "monosaccharide_equivalents", "unknown"]) {
+    await row.getByLabel("Carbohydrate measure").selectOption(measure);
+    await output.getByText("Unknown carbs · Synthetic powder", { exact: true }).waitFor();
+    assert.equal(await row.getByLabel("Reported carbohydrate on this basis").inputValue(), "30");
+  }
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.getByRole("button", { name: "Plan a ride", exact: true }).click();
+  await page.setViewportSize({ width: 1280, height: 760 });
+  await page.getByRole("button", { name: "Add gel or snack" }).click();
+  const food = page.getByRole("group", { name: "Gel or snack 1" });
+  await food.getByLabel("Gel or snack", { exact: true }).selectOption("custom");
+  await food.getByLabel("Carbs per serving").fill("30");
+  await food.getByText("Other nutrients on the label").click();
+  await food.getByLabel("Fibre per serving").fill("3");
+  await food.getByLabel("Polyols per serving").fill("20");
+  await food.getByLabel("Reported carbs include fibre").check();
+  await food.getByLabel("Reported carbs include polyols").check();
+  await food.getByText("7 g carbs", { exact: true }).waitFor();
+  await food.getByLabel("Carbohydrate measure").selectOption("sugars_only");
+  await food.getByText("Available carbs unknown", { exact: true }).waitFor();
+  await food.getByLabel("Carbohydrate measure").selectOption("total_by_difference");
+  await food.getByText("7 g carbs estimated", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Add gel or snack" }).click();
+  const gel = page.getByRole("group", { name: "Gel or snack 2" });
+  await gel.getByLabel("Gel or snack", { exact: true }).selectOption("sis-go-isotonic-orange-eu");
+  await gel.getByText(/4 mg sodium estimated/).waitFor();
+  await review(page);
+  await page.getByLabel("Packed and planned totals").getByText(/29 g carbs/).first().waitFor();
+  await page.getByText(/3 g fibre.*20 g polyols/).waitFor();
+});
+
+test("a resealable gel shows whole pouches and measured servings across the ride", { timeout: 30_000 }, async t => {
+  const page = await visit(t);
+  await page.setViewportSize({ width: 390, height: 760 });
+  await page.getByLabel("Ride hours").fill("2");
+  await build(page);
+  await page.getByRole("button", { name: "Add bottle" }).click();
+  await page.getByRole("button", { name: "Add gel or snack" }).click();
+  const food = page.getByRole("group", { name: "Gel or snack 1" });
+  await food.getByLabel("Gel or snack", { exact: true }).selectOption("precision-pf90-gel");
+  assert.equal(await food.getByLabel("Pouches").inputValue(), "1");
+  await food.getByText(/90 g carbs.*3 labelled servings/).waitFor();
+  await food.getByText("Keep some as spare", { exact: true }).click();
+  await food.getByLabel("Servings to eat").fill("2");
+  await page.getByRole("button", { name: "Add a refill" }).click();
+  await page.getByLabel("Refill amount").fill("250");
+  await page.getByLabel("Time into the ride").fill("60");
+  await page.getByLabel("I know water will be available").check();
+  await page.getByText("Plan intake before this stop").click();
+  await page.getByLabel("Assign amounts to this leg").check();
+  await page.getByLabel(/PF 90 Energy Gel · up to 2 servings/).fill("1");
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await review(page);
+  await page.getByText("Pack 1 pouch · Precision Fuel & Hydration PF 90 Energy Gel", { exact: true }).waitFor();
+  await page.getByText(/Eat 2 of 3 servings · 1 serving spare/).waitFor();
+  await page.getByLabel("Packed and planned totals").getByText(/60 g carbs/).waitFor();
+  await page.getByRole("button", { name: "On the ride", exact: true }).click();
+  await page.getByText(/PF 90 Energy Gel · 2 servings, roughly one every 1 h/).waitFor();
+  await page.setViewportSize({ width: 1280, height: 760 });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.getByRole("button", { name: "Save this packing plan" }).click();
+  await page.reload();
+  await page.getByText(/Eat 2 of 3 servings · 1 serving spare/).waitFor();
+});
+
+test("the recipe bench identifies carbs and sodium supplied by the same powder", { timeout: 20_000 }, async t => {
+  const page = await visit(t);
+  await page.setViewportSize({ width: 390, height: 760 });
+  await page.getByRole("button", { name: "Make a mix" }).click();
+  await page.getByLabel("Recipe mode").selectOption("target");
+  await page.getByLabel("Carbs for the batch").fill("36");
+  await page.getByLabel("Sodium in the finished mix").fill("500");
+  await page.getByRole("button", { name: "Add ingredient" }).click();
+  const salt = page.getByRole("group", { name: "Ingredient 1" });
+  await salt.getByLabel("Ingredient", { exact: true }).selectOption("nacl-pure");
+  await salt.getByLabel("Calculate this amount").uncheck();
+  await salt.getByLabel("Amount used").fill("1");
+  await page.getByRole("button", { name: "Add ingredient" }).click();
+  const powder = page.getByRole("group", { name: "Ingredient 2" });
+  await powder.getByLabel("Ingredient", { exact: true }).selectOption("sis-go-electrolyte-orange");
+  await powder.getByLabel("Available stock").fill("40");
+  await page.getByText("Carb target covered.", { exact: true }).waitFor();
+  await page.getByText("255.4 mg sodium above target.", { exact: true }).waitFor();
+  await page.getByText("The fixed ingredients already exceed the sodium target.").waitFor();
+  await page.getByText(/SiS GO Electrolyte Sports Fuel Orange.*contributes to the sodium excess/).waitFor();
+  await powder.getByLabel("Calculate this amount").uncheck();
+  await powder.getByLabel("Amount used").fill("10");
+  await page.getByRole("button", { name: "Add ingredient" }).click();
+  await page.getByRole("group", { name: "Ingredient 3" }).getByLabel("Ingredient", { exact: true }).selectOption("sucrose-pure");
+  await page.getByText("Mix limits and preferences").click();
+  await page.getByLabel("Glucose per 1 part fructose").fill("2");
+  await page.getByLabel("Require this ratio").check();
+  await page.getByText(/Cannot verify the required ratio with the fixed ingredients/).waitFor();
+  await page.getByText("27 g carb short.", { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+});
+
+test("the target editor keeps citrus amounts under rider control", { timeout: 20_000 }, async t => {
+  const page = await visit(t);
+  await page.getByRole("button", { name: "Make a mix" }).click();
+  await page.getByLabel("Recipe mode").selectOption("target");
+  await page.getByLabel("Carbs for the batch").fill("32");
+  await page.getByRole("button", { name: "Add ingredient" }).click();
+  const juice = page.getByRole("group", { name: "Ingredient 1" });
+  await juice.getByLabel("Ingredient", { exact: true }).selectOption("lemon-juice");
+  await juice.getByRole("button", { name: "Use values from my label" }).click();
+  await juice.getByLabel("Carbohydrate measure").selectOption("declared");
+  await juice.getByLabel("Reported carbohydrate on this basis").fill("8");
+  await juice.getByLabel("Elemental sodium on this basis").fill("12");
+  assert.equal(await juice.getByLabel("Calculate this amount").count(), 0);
+  await juice.getByLabel("Amount used").fill("50");
+  await page.getByText(/4 g carbs · 6 mg sodium per batch/).waitFor();
+  await page.getByText("28 g carb short.", { exact: true }).waitFor();
+});
+
+test("sweat estimates, hourly sodium and refill leg intake stay separate", { timeout: 30_000 }, async t => {
+  const page = await visit(t);
+  await page.setViewportSize({ width: 390, height: 760 });
+  await page.getByLabel("Ride hours").fill("2");
+  await build(page);
+  await page.getByText("Fine-tune targets", { exact: true }).click();
+  await page.getByLabel("Elapsed intake window").fill("180");
+  await page.getByLabel("Sodium target per hour").fill("300");
+  await page.getByLabel("Exact fluid per hour").fill("600");
+  await page.getByText("Sweat measurements", { exact: true }).click();
+  await page.getByLabel("Measured sweat rate").fill("750");
+  await page.getByLabel("Measured sweat sodium").fill("800");
+  await page.getByText(/Estimated sweat loss · 750 mL\/h. Estimated sodium loss · 600 mg\/h/).waitFor();
+  await page.getByText("Sodium · 300 mg/h target · 900 mg for the ride").waitFor();
+  await page.getByRole("button", { name: "Add bottle" }).click();
+  await page.getByRole("button", { name: "Add bottle" }).click();
+  await page.getByLabel("Bottle 2 contents").selectOption("drink");
+  await page.getByText("Edit bottle 2 recipe", { exact: true }).click();
+  const bottle = page.getByRole("article", { name: "Bottle 2" });
+  await bottle.getByLabel("Carb blend").selectOption("sugar");
+  await bottle.getByLabel("What will you add for sodium?").selectOption("salt");
+  await bottle.getByText("Fill amount and spares", { exact: true }).click();
+  await bottle.getByLabel("Planned drinking").fill("300");
+  await page.getByRole("button", { name: "Add gel or snack" }).click();
+  const food = page.getByRole("group", { name: "Gel or snack 1" });
+  await food.getByLabel("Gel or snack", { exact: true }).selectOption("custom");
+  await food.getByLabel("Name (optional)").fill("Synthetic food");
+  await food.getByLabel("Carbs per serving").fill("10");
+  await food.getByLabel("Sodium per serving").fill("20");
+  await page.getByText("Sodium by source", { exact: true }).click();
+  await page.getByText("Bottle 2 · 300 mL planned · 498.3 mg/L · 149.5 mg").waitFor();
+  await page.getByText("Synthetic food · 1 serving planned · 20 mg").waitFor();
+  await page.getByText("243.5 mg/h to add").waitFor();
+  await page.getByRole("button", { name: "Add a refill" }).click();
+  await page.getByLabel("Refill amount").fill("400");
+  await page.getByLabel("Time into the ride").fill("60");
+  await page.getByLabel("Where you’ll refill").fill("Synthetic cafe");
+  await page.getByLabel("I know water will be available").check();
+  await page.getByText("Planned use of this refill", { exact: true }).click();
+  await page.getByLabel("Planned drinking from pickup").fill("200");
+  await page.getByText("Plan intake before this stop", { exact: true }).click();
+  await page.getByLabel("Assign amounts to this leg").check();
+  await page.getByLabel(/Bottle 1 · up to 750 mL/).fill("50");
+  await page.getByText(/short of room for 350 mL/).waitFor();
+  await review(page);
+  await page.getByRole("heading", { name: "Intake between stops" }).waitFor();
+  await page.getByText("Drinking fluid · 600 mL target · 50 mL planned · 550 mL to add").waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+});
+
+test("the exact powder recipe exposes an unknown blend and copies its prep instructions", { timeout: 20_000 }, async t => {
+  const page = await visit(t, () => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.reject(new Error("Unavailable")) } });
+  });
+  await page.getByRole("button", { name: "Make a mix" }).click();
+  await page.getByLabel("Recipe mode").selectOption("target");
+  await page.getByRole("button", { name: "Add ingredient" }).click();
+  const row = page.getByRole("group", { name: "Ingredient 1" });
+  await row.getByLabel("Ingredient", { exact: true }).selectOption("sis-go-electrolyte-lemon-lime");
+  await row.getByLabel("Calculate this amount").uncheck();
+  await row.getByLabel("Amount used").fill("20");
+  await page.getByLabel("Carbs for the batch").fill("18");
+  await page.getByText("18 g carbs · 119.5 mg sodium per batch").waitFor();
+  await page.getByText("Glucose-to-fructose split unknown · 18 g of recorded carbs unallocated").waitFor();
+  await page.getByRole("button", { name: "Copy recipe" }).click();
+  assert.match(await page.getByLabel("Recipe text").inputValue(), /The pack uses 40 g powder in 500 mL water/);
+});
+
+test("a changed moving time can repair the intake window and transfer a ride target to a bottle", { timeout: 25_000 }, async t => {
+  const page = await visit(t);
+  await page.getByLabel("Ride hours").fill("2");
+  await build(page);
+  await page.getByText("Fine-tune targets", { exact: true }).click();
+  await page.getByLabel("Elapsed intake window").fill("180");
+  await page.getByRole("button", { name: "Edit ride", exact: true }).click();
+  await page.getByLabel("Ride hours").fill("4");
+  await build(page);
+  await page.getByRole("alert").getByText(/intake window must cover the moving time/).waitFor();
+  await page.locator("#ride-intake-window:focus").waitFor();
+  await page.getByLabel("Elapsed intake window").fill("240");
+  await build(page);
+  await page.getByRole("button", { name: "Add bottle" }).click();
+  await page.getByLabel("Bottle 1 contents").selectOption("drink");
+  await page.getByText("Edit bottle 1 recipe", { exact: true }).click();
+  const bottle = page.getByRole("article", { name: "Bottle 1" });
+  await bottle.getByLabel("Recipe mode").selectOption("target");
+  await bottle.getByRole("button", { name: "Use 240 g from ride target" }).click();
+  assert.equal(await bottle.getByLabel("Carbs for the batch").inputValue(), "240");
+});
+
+test("a syrup-based refill lists measured ingredients separately from pickup water", { timeout: 25_000 }, async t => {
+  const page = await visit(t);
+  await page.getByLabel("Ride hours").fill("2");
+  await build(page);
+  await page.getByRole("button", { name: "Add bottle" }).click();
+  await page.getByLabel("Bottle 1 contents").selectOption("drink");
+  await page.getByText("Edit bottle 1 recipe", { exact: true }).click();
+  const bottle = page.getByRole("article", { name: "Bottle 1" });
+  await bottle.getByLabel("Recipe mode").selectOption("check");
+  await bottle.getByRole("button", { name: "Remove ingredient 2" }).click();
+  await bottle.getByRole("button", { name: "Remove ingredient 1" }).click();
+  await bottle.getByRole("button", { name: "Add ingredient" }).click();
+  await bottle.getByLabel("Ingredient", { exact: true }).selectOption("maple-afcd");
+  await bottle.getByLabel("Amount used").fill("75");
+  await page.getByRole("button", { name: "Add a refill" }).click();
+  await page.getByLabel("Refill amount").fill("500");
+  await page.getByLabel("Refill with").selectOption("drink");
+  await page.getByLabel("Where you’ll refill").fill("Test stop");
+  await page.getByLabel("I know water will be available").check();
+  await review(page);
+  await page.getByRole("checkbox", { name: "Pack measured refill ingredients · 500 mL at Test stop" }).waitFor();
+  await page.getByText("50 mL", { exact: true }).waitFor();
+  await page.getByText("Pack the measured ingredients. Pick up the water at the stop.").waitFor();
 });
 
 test("approved browser location can retry a forecast and recover with manual weather", { timeout: 20_000 }, async t => {
@@ -332,7 +728,7 @@ test("the builder and ride guide show timed, untimed and pending refill limits",
 
   await page.getByRole("button", { name: "Add gel or snack" }).click();
   const gels = page.getByRole("group", { name: "Gel or snack 1" });
-  await gels.getByLabel("Gel or snack", { exact: true }).selectOption("maurten-100");
+  await gels.getByLabel("Gel or snack", { exact: true }).selectOption("maurten-gel-100");
   await gels.getByLabel("Servings", { exact: true }).fill("3");
   await page.getByRole("button", { name: "Add gel or snack" }).click();
   const food = page.getByRole("group", { name: "Gel or snack 2" });
@@ -344,7 +740,7 @@ test("the builder and ride guide show timed, untimed and pending refill limits",
   await page.getByRole("button", { name: "On the ride", exact: true }).click();
   await page.locator("#rhythm-title:focus").waitFor();
   await page.getByText(/100 mL short before this stop/).waitFor();
-  await page.getByText("Maurten Gel 100 · 3 servings, roughly one every 1 h").waitFor();
+  await page.getByText("Maurten Gel 100 (40 g) · 3 servings, roughly one every 1 h").waitFor();
   await page.getByText("Oat bar · 1 serving at a convenient break").waitFor();
 });
 

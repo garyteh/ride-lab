@@ -503,6 +503,13 @@ input[aria-invalid="true"], [data-validated="true"] input[type="number"]:invalid
 .exact-target { margin-top: var(--space-small); max-width: 16rem; }
 .target-panel + .disclosure { padding-block: 4px; border-top: 1px solid var(--line); }
 .inline-recipe .ingredients > div { padding-block: 4px; font-size: .875rem; }
+.ingredient-card { min-width: 0; }
+.ingredient-card .kit-heading { flex-wrap: nowrap; align-items: end; }
+.ingredient-card .kit-heading .field { min-width: 0; flex: 1; }
+.ingredient-editor .button { justify-self: start; }
+.recipe-analysis, .sodium-comparison { display: grid; gap: 4px; }
+.sodium-comparison { padding: var(--space-small); border-top: 1px solid var(--line); font-size: .875rem; }
+.recipe-analysis p, .sodium-comparison p { margin: 0; }
 #refill-title ~ .button { justify-self: start; }
 .prep-list { display: grid; gap: var(--space-small); margin: 0; padding: 0; list-style: none; }
 .prep-list:empty { display: none; }

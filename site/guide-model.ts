@@ -38,21 +38,26 @@ function speedAtPower(watts: number, resistanceNewtons: number) {
   return (low + high) / 2;
 }
 
-export function estimateMinutes({ distanceKm, ascentM, effort, ftp, ftpUnit, riderKg }: {
+export function estimateMinutes({ distanceKm, ascentM, effort, ftp, ftpUnit, riderKg, plannedWatts }: {
   distanceKm: number; ascentM: number; effort: Effort; ftp: number; ftpUnit: FtpUnit; riderKg?: number | null;
+  plannedWatts?: number;
 }) {
   const distanceM = distanceKm * 1000;
-  if (![distanceM, ascentM, ftp].every(Number.isFinite) || distanceM <= 0 ||
-      ascentM < 0 || ascentM >= distanceM || ftp <= 0 ||
+  if (![distanceM, ascentM, plannedWatts ?? ftp].every(Number.isFinite) || distanceM <= 0 ||
+      ascentM < 0 || ascentM >= distanceM || (plannedWatts ?? ftp) <= 0 ||
       (riderKg != null && (!Number.isFinite(riderKg) || riderKg <= 0)) ||
-      (ftpUnit === "wattsPerKg" && riderKg == null)) return null;
+      (plannedWatts == null && ftpUnit === "wattsPerKg" && riderKg == null)) return null;
 
   const weight = riderKg ?? defaultRiderKg;
-  const ftpWatts = ftpUnit === "wattsPerKg" ? ftp * weight : ftp;
+  const ftpWatts = plannedWatts ?? (ftpUnit === "wattsPerKg" ? ftp * weight : ftp);
   if (!Number.isFinite(ftpWatts) || ftpWatts <= 0) return null;
 
   // Spread the work of climbing over the route because the elevation profile is unknown.
   const resistance = (weight + bikeAndGearKg) * 9.81 * (rollingResistance + ascentM / distanceM);
+  if (plannedWatts != null) {
+    const minute = Math.max(1, Math.round(distanceM / speedAtPower(plannedWatts, resistance) / 60));
+    return Number.isSafeInteger(minute) ? { low: minute, high: minute, middle: minute } : null;
+  }
   const [easier, harder] = effortPercent[effort];
   const faster = distanceM / speedAtPower(ftpWatts * (harder / 100), resistance) / 60;
   const slower = distanceM / speedAtPower(ftpWatts * (easier / 100), resistance) / 60;
@@ -65,6 +70,12 @@ export function estimateMinutes({ distanceKm, ascentM, effort, ftp, ftpUnit, rid
   return { low, high, middle };
 }
 
+export function estimateAtSpeed(distanceKm: number, speedKmh: number) {
+  if (!(distanceKm > 0) || !(speedKmh > 0)) return null;
+  const minutes = Math.max(1, Math.round(distanceKm * 60 / speedKmh));
+  return Number.isSafeInteger(minutes) ? { low: minutes, high: minutes, middle: minutes } : null;
+}
+
 const enduranceRanges = { easy: [30, 40], steady: [40, 55], hard: [45, 60] };
 const longRanges = { easy: [45, 55], steady: [55, 65], hard: [70, 80] };
 export const adjustmentFactors = { less: 0.85, estimate: 1, more: 1.15 };
@@ -75,26 +86,38 @@ export function adjustedRate(base: number, choice: Adjustment, precision: number
   return Math.round(base * adjustmentFactors[choice] * scale) / scale;
 }
 
-export function guidance({ minutes, effort, temperature, humidity, fuelTarget, waterTarget,
+export function guidance({ minutes, intakeMinutes = minutes, effort, temperature, humidity, fuelTarget, waterTarget, tolerance, legacy = false,
   fuelAdjustment = "estimate", waterAdjustment = "estimate" }: {
   minutes: number; effort: Effort; temperature: number | null; humidity: number | null;
   fuelTarget: number | null; waterTarget: number | null;
   fuelAdjustment?: Adjustment; waterAdjustment?: Adjustment;
+  intakeMinutes?: number; tolerance?: number; legacy?: boolean;
 }) {
-  const hours = minutes / 60;
+  const hours = intakeMinutes / 60;
   const hasWeather = Number.isFinite(temperature);
   // These bands pick a starting point inside the published fluid range.
   const veryHot = temperature != null && temperature >= 30 && (humidity ?? 0) >= 65;
   const warm = temperature != null && temperature >= 26 || (temperature != null && temperature >= 23 && (humidity ?? 0) >= 70);
-  const fuel = minutes < 45 ? [0, 0] : minutes < 75 ? [0, effort === "hard" ? 30 : 15] :
+  const fuel = minutes < 45 ? [0, 0] : minutes < (legacy ? 75 : 60) ? [0, effort === "hard" ? 30 : 15] :
     minutes < 150 ? enduranceRanges[effort] : longRanges[effort];
   const water = veryHot ? [600, 800] : warm ? [500, 700] : hasWeather ? [400, 600] : [400, 800];
   const initialCarbRate = (fuel[0] + fuel[1]) / 2;
   const initialWaterRate = (water[0] + water[1]) / 2;
-  const carbRate = fuelTarget ?? adjustedRate(initialCarbRate, fuelAdjustment, 1);
+  const carbRate = fuelTarget ?? Math.min(tolerance ?? 90, adjustedRate(initialCarbRate, fuelAdjustment, 1));
   const waterRate = waterTarget ?? adjustedRate(initialWaterRate, waterAdjustment, 0);
   return { hours, fuel, water, carbRate, waterRate, initialCarbRate, initialWaterRate, veryHot, warm, hasWeather,
     carbs: Math.round(carbRate * hours), fluid: Math.round(waterRate * hours) };
+}
+
+export function sweatEstimate({ beforeKg, afterKg, drunkMl, urineMl, minutes }: {
+  beforeKg: number; afterKg: number; drunkMl: number; urineMl: number; minutes: number;
+}) {
+  if (![beforeKg, afterKg, drunkMl, urineMl, minutes].every(Number.isFinite) ||
+      beforeKg <= 0 || afterKg <= 0 || drunkMl < 0 || urineMl < 0 || minutes <= 0) return null;
+  const loss = (beforeKg - afterKg) * 1000 + drunkMl - urineMl;
+  if (loss < 0) return null;
+  const rate = loss * 60 / minutes;
+  return Number.isFinite(rate) ? { rate, massChangePercent: (beforeKg - afterKg) * 100 / beforeKg } : null;
 }
 
 interface GelProduct {

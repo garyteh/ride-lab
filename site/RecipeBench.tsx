@@ -1,8 +1,13 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { number } from "./format";
-import { numeric, ratioLabels, recipeFor } from "./mix.ts";
+import { numeric, recipeFor, weighedPreset } from "./mix.ts";
 import type { Citrate, MixKind, MixMode, Ratio, Recipe, SodiumIngredient } from "./mix.ts";
+import { IngredientEditor, RecipeModePicker, sourceLink } from "./IngredientEditor";
+import { editFromRecipe, emptyRecipeEdit, resolveRecipeEdit } from "./recipe-edit";
+import type { RecipeEdit, RecipeMode } from "./recipe-edit";
+import { extraNutrients, nutrientUnit } from "./ingredients.ts";
+import type { Nutrient } from "./ingredients.ts";
 
 const fuelLevels = { light: 4, everyday: 6, more: 8 } as const;
 const levelLabels = { light: "Light", everyday: "Everyday", more: "Stronger" };
@@ -34,60 +39,181 @@ function presetCarbs(gel: boolean, volume: number, level: FuelLevel) {
 }
 
 function recipeName(recipe: Recipe) {
-  return `${number(recipe.volume)} mL ${recipe.kind === "gel" ? "gel flask" : "sports drink"}`;
+  return `${number(recipe.volume)} mL ${recipe.kind === "gel" ? "gel flask" : recipe.concentrate ? "concentrate" : "sports drink"}`;
 }
 
 function mixingSteps(recipe: Recipe) {
   const startingWater = number(recipe.volume * (65 / 150), 0);
   const volume = number(recipe.volume);
+  if (recipe.details) {
+    const directions = recipe.details.rows.filter(row => row.ingredient.directions && row.amount > 0)
+      .map(row => `${row.ingredient.name}: ${row.ingredient.directions}`);
+    return [
+      "Use clean equipment and potable water. Follow the pack’s preparation directions for any commercial ingredients.",
+      ...directions,
+      `Mix and top up to ${volume} mL finished volume.`,
+      ...(recipe.kind === "gel" ? [`Check it flows through your flask. Take ${number(recipe.dose ?? 0)} mL per dose with separate water.`] :
+        recipe.concentrate ? ["Pack drinking water separately. If you dilute the concentrate, count the finished drink once."] : []),
+    ];
+  }
   if (recipe.kind === "gel") {
     return [
+      "Use clean equipment and potable water.",
       `Stir the carbohydrate powders into about ${startingWater} mL of warm water.`,
       `Let it cool, then top up to ${volume} mL. Check it flows through your flask nozzle.`,
       `Take ${number(recipe.dose ?? 0)} mL per dose with separate water.`,
     ];
   }
   return [
-    "Dissolve the ingredients in part of the water.",
+    "Use clean equipment and potable water. Dissolve the ingredients in part of the water.",
     `Top up to ${volume} mL finished volume and shake.`,
   ];
 }
 
 function citrateInstruction(recipe: Recipe) {
+  if (recipe.details) return "";
   return recipe.sodium > 0 && recipe.sodiumIngredient !== "salt" && (recipe.ingredientGrams ?? recipe.citrateGrams) == null
     ? "Check your packet or supplier specification for the citrate form or sodium per gram before weighing it."
     : "";
 }
 
+function presetSodiumNote(recipe: Recipe) {
+  if (recipe.details || weighedPreset(recipe).maltodextrin === 0) return "";
+  return recipe.sodium > 0
+    ? "The sodium ingredient weight assumes zero sodium from maltodextrin. Check the maltodextrin label for the full total."
+    : "Check the maltodextrin label for its sodium contribution.";
+}
+
 function ingredientRows(recipe: Recipe) {
+  if (recipe.details) return recipe.details.rows.filter(row => row.amount > 0)
+    .map(row => [row.ingredient.name, `${number(row.amount, 6)} ${row.unit}`]);
+  const weighed = weighedPreset(recipe);
   const rows = [
-    ["Table sugar", `${number(recipe.sugar, 2)} g`],
-    ["Maltodextrin", `${number(recipe.maltodextrin, 2)} g`],
+    ["Table sugar", `${number(weighed.sugar, 2)} g`],
+    ["Maltodextrin", `${number(weighed.maltodextrin, 2)} g`],
   ];
   if (recipe.sodium > 0) {
-    const grams = recipe.ingredientGrams ?? recipe.citrateGrams;
+    const grams = weighed.sodiumGrams;
     rows.push([recipe.sodiumIngredient === "salt" ? "Table salt" : "Sodium citrate powder", grams == null ? "—" : `${number(grams, 2)} g`]);
   }
   return rows;
 }
 
+function presetAnalysisLines(recipe: Recipe) {
+  const weighed = weighedPreset(recipe);
+  const estimated = weighed.maltodextrin > 0;
+  const lines: string[] = [];
+  if (recipe.kind === "gel") {
+    const dose = number(recipe.dose ?? 0, 2);
+    lines.push(`${number(weighed.doseCarbs ?? 0, 2)} g carbs per ${dose} mL dose`);
+    lines.push(estimated ? `Sodium unknown per ${dose} mL dose` : `0 mg sodium per ${dose} mL dose`);
+  } else {
+    lines.push(`${number(weighed.concentration, 2)} g carbs per 100 mL${estimated ? " (estimated)" : ""}`);
+    if (recipe.sodium > 0) lines.push(`${number(recipe.sodium, 2)} mg sodium target per bottle`);
+    if (weighed.sodium == null) {
+      lines.push(`${number(recipe.sodiumRate, 2)} mg sodium per L target · measured strength unknown`);
+    } else if (recipe.sodium > 0 || !estimated) {
+      lines.push(`${number(weighed.sodium * 1000 / recipe.volume, 2)} mg sodium per L${estimated ? " recorded subtotal" : ""}`);
+      if (recipe.sodium > 0) lines.push(`${number(weighed.sodium, 2)} mg sodium from the weighed sodium ingredient`);
+    } else {
+      lines.push("Sodium strength unknown");
+    }
+  }
+  if (weighed.carbs > 0) {
+    const fructose = weighed.sugar / 2;
+    const glucose = fructose + weighed.maltodextrin;
+    const ratio = fructose === 0 ? "glucose-family only" : recipe.ratio === "fructose"
+      ? `1:${number(fructose / glucose, 2)}` : `${number(glucose / fructose, 2)}:1`;
+    lines.push(`Nominal glucose-to-fructose split · ${ratio}${estimated ? " (estimated)" : ""}`);
+  }
+  return lines;
+}
+
 function recipeText(recipe: Recipe) {
   const ingredients = ingredientRows(recipe).map(([label, value]) =>
     value === "—" ? null : `${label}: ${value}`).filter(Boolean);
-  const nutrition = recipe.kind === "gel"
-    ? `${number(recipe.carbs)} g carbs · ${number(recipe.doseCarbs ?? 0)} g per ${number(recipe.dose ?? 0)} mL dose`
-    : `${number(recipe.carbs)} g carbs · ${number(recipe.concentration, 2)}% carbs${recipe.sodium ? ` · ${number(recipe.sodium)} mg sodium target` : ""}`;
-  return [recipeName(recipe), nutrition, `Glucose to fructose ≈ ${ratioLabels[recipe.ratio]}`,
-    ...ingredients, citrateInstruction(recipe), "", ...mixingSteps(recipe)].filter(Boolean).join("\n");
+  const results = recipe.details ? analysisLines(recipe) : [
+    `${number(weighedPreset(recipe).carbs, 2)} g carbs per batch`, ...presetAnalysisLines(recipe),
+  ];
+  return [recipeName(recipe), ...results,
+    ...ingredients, citrateInstruction(recipe), presetSodiumNote(recipe), "", ...mixingSteps(recipe)].filter(Boolean).join("\n");
 }
 
 export function RecipeIngredients({ recipe }: { recipe: Recipe }) {
   const hint = citrateInstruction(recipe);
+  const sodiumNote = presetSodiumNote(recipe);
   return <>
-    <dl className="ingredients">{ingredientRows(recipe).map(([label, value]) =>
-      <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+    <dl className="ingredients">{ingredientRows(recipe).map(([label, value], index) =>
+      <div key={index}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
     {hint && <p className="microcopy">{hint}</p>}
+    {!recipe.details && recipe.maltodextrin > 0 && <p className="microcopy">
+      The preset assumes each gram of maltodextrin supplies a gram of available carbs. Use Check my recipe to enter your label.
+    </p>}
+    {sodiumNote && <p className="microcopy">{sodiumNote}</p>}
   </>;
+}
+
+function analysisLines(recipe: Recipe) {
+  const details = recipe.details;
+  if (!details) return [];
+  const { nutrients, composition } = details;
+  const status = (key: Nutrient) => nutrients[key].unknown.length ? " recorded subtotal" : nutrients[key].estimated ? " estimated" : "";
+  const sodium = `${number(recipe.sodium, 2)} mg sodium${status("sodium")}`;
+  const lines = [
+    `${number(recipe.carbs, 2)} g carbs${status("carbs")} · ${sodium} per batch`,
+    recipe.kind === "gel" && recipe.dose
+      ? `${number(recipe.doseCarbs ?? 0, 2)} g carbs · ${number(recipe.sodium * recipe.dose / recipe.volume, 2)} mg sodium per ${number(recipe.dose)} mL dose${nutrients.carbs.unknown.length || nutrients.sodium.unknown.length ? " (recorded amounts)" : ""}`
+      : `${number(recipe.concentration, 2)} g carbs per 100 mL · ${number(recipe.sodiumRate, 2)} mg sodium per L${nutrients.carbs.unknown.length || nutrients.sodium.unknown.length ? " (recorded amounts)" : ""}`,
+  ];
+  if (recipe.carbs > 0 || nutrients.carbs.unknown.length) {
+    const allocated = composition.glucose + composition.fructose;
+    const knownPart = `${number(composition.glucose, 2)} g glucose-family · ${number(composition.fructose, 2)} g fructose-family`;
+    const ratio = composition.fructose > 0 ? `${number(composition.glucose / composition.fructose, 2)}:1` : "glucose-family only";
+    if (composition.complete && allocated > 0) lines.push(`Nominal split · ${ratio} · ${knownPart}`);
+    else lines.push(`Glucose-to-fructose split unknown${allocated > 0 ? ` · recorded ${knownPart}` : ""}` +
+      ` · ${number(composition.unallocated, 2)} g of recorded carbs unallocated`);
+  }
+  for (const key of ["carbs", "sodium"] as const) {
+    if (nutrients[key].unknown.length) lines.push(`Unknown ${key} · ${nutrients[key].unknown.join(", ")}`);
+  }
+  for (const key of extraNutrients) {
+    const data = nutrients[key];
+    if (data.amount > 0 || details.rows.some(row => row.amount > 0 && row.ingredient.nutrients[key] != null)) {
+      lines.push(`${number(data.amount, 2)} ${nutrientUnit(key)} ${key}${status(key)}`);
+    }
+  }
+  return lines;
+}
+
+export function RecipeAnalysis({ recipe }: { recipe: Recipe }) {
+  if (!recipe.details) return <div className="recipe-analysis">
+    {presetAnalysisLines(recipe).map(line => <p className="microcopy" key={line}>{line}</p>)}
+  </div>;
+  const claims = recipe.details.rows.filter(row =>
+    row.amount > 0 && sourceLink(row.ingredient.source) && (row.ingredient.osmolality != null || row.ingredient.tonicityClaim));
+  return <div className="recipe-analysis">
+    {analysisLines(recipe).map(line => <p className="microcopy" key={line}>{line}</p>)}
+    {recipe.kind === "drink" && !recipe.concentrate && <p className="microcopy">AIS sports drink comparison: 4–8 g carbs per 100 mL and 230–690 mg sodium per L. Use measured osmolality or an exact product label to describe tonicity.</p>}
+    {claims.map(({ ingredient }, index) => <p className="microcopy" key={index}>{ingredient.name} ·
+      {ingredient.osmolality != null && ` ${number(ingredient.osmolality)} mOsm/kg`}
+      {ingredient.tonicityClaim && ` ${ingredient.tonicityClaim}`} · <a href={sourceLink(ingredient.source)!} target="_blank" rel="noreferrer">Product source</a>
+    </p>)}
+    {recipe.taste && <p className="microcopy">Taste preference · {recipe.taste}</p>}
+    {recipe.texture && <p className="microcopy">Texture preference · {recipe.texture}</p>}
+  </div>;
+}
+
+export function TargetRecipeFeedback({ result }: { result: NonNullable<ReturnType<typeof resolveRecipeEdit>>["target"] }) {
+  if (!result) return null;
+  const difference = (value: number | null, label: string, unit: string, estimated = false) => value == null
+    ? `${label} target needs complete label values.`
+    : Math.abs(value) < 0.0001 ? `${label} target ${estimated ? "matches the estimate" : "covered"}.`
+    : `${number(Math.abs(value), 3)} ${unit} ${label.toLowerCase()} ${value < 0 ? "short" : "above target"}${estimated ? " (estimated)" : ""}.`;
+  return <div className="microcopy" aria-live="polite">
+    <p>{difference(result.carbsDifference, "Carb", "g", result.recipe.details.nutrients.carbs.estimated)}</p>
+    {result.sodiumTarget != null && <p>{difference(result.sodiumDifference, "Sodium", "mg")}</p>}
+    {result.reasons.map(reason => <p key={reason}>{reason}</p>)}
+  </div>;
 }
 
 export function RecipeDirections({ recipe }: { recipe: Recipe }) {
@@ -95,16 +221,15 @@ export function RecipeDirections({ recipe }: { recipe: Recipe }) {
 }
 
 function RecipeOutput({ recipe }: { recipe: Recipe | null }) {
-  const gel = recipe?.kind === "gel";
+  const weighed = recipe && !recipe.details ? weighedPreset(recipe) : null;
   return (
     <>
       <header className="result-header">
         <h2 id="recipe-title">Your recipe</h2>
-        {recipe && <p>{recipeName(recipe)} · {number(recipe.carbs, 2)} g carbs</p>}
+        {recipe && <p>{recipeName(recipe)}{weighed && ` · ${number(weighed.carbs, 2)} g carbs`}</p>}
       </header>
       {recipe ? <div className="result-body result-stack" id="recipe-output">
-        {gel && <p>{number(recipe.doseCarbs ?? 0, 2)} g carbs per {number(recipe.dose ?? 0)} mL dose</p>}
-        {!gel && recipe.sodium > 0 && <p>{number(recipe.sodium)} mg sodium target per bottle</p>}
+        <RecipeAnalysis recipe={recipe} />
         <RecipeIngredients recipe={recipe} />
         <div className="mix-steps">
           <h3>How to mix</h3>
@@ -115,8 +240,10 @@ function RecipeOutput({ recipe }: { recipe: Recipe | null }) {
   );
 }
 
-export function RecipeBench() {
+export function RecipeBench({ onUseRecipe }: { onUseRecipe: (recipe: Recipe, edit?: RecipeEdit) => void }) {
   const [form, setForm] = useState(initialForm);
+  const [mode, setMode] = useState<RecipeMode>("preset");
+  const [edit, setEdit] = useState<RecipeEdit | null>(null);
   const [feedback, setFeedback] = useState("");
   const [fallback, setFallback] = useState("");
   const copyInput = useRef<HTMLTextAreaElement>(null);
@@ -124,7 +251,9 @@ export function RecipeBench() {
   const gel = form.kind === "gel";
   const hasSodium = !gel && form.sodiumIngredient !== "none";
   const volume = numeric(form.volume);
-  const recipe = recipeFor(form);
+  const presetRecipe = recipeFor(form);
+  const custom = mode !== "preset" && edit?.rows.length ? resolveRecipeEdit(edit, form.kind, volume, numeric(form.dose)) : null;
+  const recipe: Recipe | null = mode === "preset" ? presetRecipe : custom?.recipe ?? null;
   const carbs = gel || form.mode === "grams" ? form.amount : volume > 0 && form.amount !== ""
     ? String(Number((volume * numeric(form.amount) / 100).toPrecision(14))) : "";
   const concentration = form.mode === "percent" ? form.amount : volume > 0 && form.amount !== ""
@@ -162,6 +291,16 @@ export function RecipeBench() {
     const kind = event.target.value as MixKind;
     update({ kind, mode: "percent", amount: kind === "gel" && volume > 0
       ? String(presetCarbs(true, volume, "everyday")) : "6" });
+  }
+
+  function chooseMode(next: RecipeMode) {
+    if (next !== "preset") {
+      if (next === "check" && custom?.recipe) setEdit(editFromRecipe(custom.recipe));
+      else setEdit(previous => previous ? { ...previous, mode: next } :
+        next === "check" && presetRecipe ? editFromRecipe(presetRecipe) : emptyRecipeEdit(next, String(presetRecipe?.carbs ?? "")));
+    }
+    setMode(next);
+    clearCopy();
   }
 
   function chooseLevel(level: FuelLevel) {
@@ -207,6 +346,21 @@ export function RecipeBench() {
               <select name="kind" value={form.kind} onChange={changeKind}><option value="drink">Sports drink</option><option value="gel">Energy gel</option></select>
             </label>
 
+            <RecipeModePicker mode={mode} choose={chooseMode} />
+            {mode !== "preset" && edit ? <>
+              <div className="fields two">
+                <label className="field">Finished volume
+                  <span className="input-unit"><input type="number" min="0.01" step="any" value={form.volume}
+                    onChange={event => update({ volume: event.target.value, preset: "custom" })} /><span>mL</span></span>
+                </label>
+                {gel && <label className="field">Dose size
+                  <span className="input-unit"><input type="number" min="0.01" step="any" value={form.dose}
+                    onChange={event => update({ dose: event.target.value })} /><span>mL</span></span>
+                </label>}
+              </div>
+              <IngredientEditor kind={form.kind} volume={volume} edit={edit} update={value => { setEdit(value); clearCopy(); }} />
+              {edit.rows.length > 0 && !custom && <p className="message error" role="alert">Check ingredient amounts, label basis, and finished volume.</p>}
+            </> : <>
             <fieldset>
               <legend>Mix strength</legend>
               <div className="preset-grid fuel-options" id="fuel-options">
@@ -286,13 +440,17 @@ export function RecipeBench() {
             </label>
             </details>
             <p id="recipe-error" className="message error" role="alert" hidden={Boolean(recipe)}>Enter a positive volume, non-negative ingredient targets, and a gel dose no larger than the flask.</p>
+            </>}
           </form>
 
           <section className="result-sheet" aria-labelledby="recipe-title">
             <RecipeOutput recipe={recipe} />
+            {custom && <TargetRecipeFeedback result={custom.target} />}
             <div className="recipe-result-actions">
               <div className="recipe-actions">
                 <button id="copy-recipe" type="button" className="button primary" disabled={!recipe} onClick={copy}>Copy recipe</button>
+                <button type="button" className="button outline" disabled={!recipe} onClick={() => recipe &&
+                  onUseRecipe(recipe, recipe.details ? editFromRecipe(recipe) : undefined)}>Use in my pack</button>
               </div>
               <p id="recipe-feedback" className="feedback" role="status">{feedback}</p>
               <label className="field copy-fallback" id="copy-fallback" hidden={!fallback}>Recipe text

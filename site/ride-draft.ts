@@ -1,28 +1,54 @@
 import type { Place, RideConditions, SavedForecast } from "./forecast.ts";
-import { buildPacking, estimateMinutes, guidance, optionalNumber, packagedFuel } from "./guide-model.ts";
+import { buildPacking, estimateAtSpeed, estimateMinutes, guidance, optionalNumber, packagedFuel, sweatEstimate } from "./guide-model.ts";
 import type { Adjustment, Container, Effort, FtpUnit, RecipeOverrides } from "./guide-model.ts";
 import { numeric } from "./mix.ts";
 import type { Citrate, Ratio, SodiumIngredient } from "./mix.ts";
+import type { RecipeEdit } from "./recipe-edit.ts";
+import type { CarbComponent, Ingredient } from "./ingredients.ts";
 
 export interface PackagedItem {
   id: string;
   product: string;
   servings: string;
   carbs: string;
+  carbBasis?: Ingredient["carbBasis"];
   name: string;
   sodium?: string;
+  caffeine?: string;
+  potassium?: string;
+  magnesium?: string;
+  calcium?: string;
+  fibre?: string;
+  polyols?: string;
+  carbsInclude?: CarbComponent[];
   plannedServings?: string;
+  ingredient?: Ingredient;
 }
 
 export type RideFields = {
   distance: string; climbing: string; hours: string; minutes: string; effort: Effort;
   timeMode: "ftp" | "manual";
   ftpUnit: FtpUnit; ftpWatts: string; ftpWattsPerKg: string; riderKg: string;
+  estimateMethod?: "ftp" | "power" | "pace";
+  plannedPower?: string;
+  plannedPowerUnit?: "watts" | "percent";
+  movingSpeed?: string;
   start: string; locationMode: "current" | "town"; manualWeather: boolean;
   town: string; townPlace: Place | null; temperature: string; temperatureHigh: string;
   humidity: string; humidityHigh: string; fuelTarget: string; waterTarget: string;
   fuelAdjustment: Adjustment; waterAdjustment: Adjustment;
   packedItems: PackagedItem[];
+  intakeMinutes?: string;
+  sodiumTarget?: string;
+  toleratedCarbs?: string;
+  measuredSweatRate?: string;
+  sweatSodium?: string;
+  sweatBeforeKg?: string;
+  sweatAfterKg?: string;
+  sweatFluidMl?: string;
+  sweatUrineMl?: string;
+  sweatTestMinutes?: string;
+  sweatContext?: string;
 };
 export interface RecipeSettings {
   concentration: string;
@@ -41,6 +67,7 @@ export type DraftContainer = Omit<Container, "volume"> & {
   packedMl?: string;
   plannedMl?: string;
   settings?: RecipeSettings;
+  ingredientRecipe?: RecipeEdit;
 };
 
 export interface RefillDraft {
@@ -51,6 +78,8 @@ export interface RefillDraft {
   confirmed: boolean;
   stop: string;
   afterMinutes?: string;
+  plannedMl?: string;
+  legUse?: Record<string, string>;
 }
 export interface RideDraft {
   planId?: string;
@@ -196,9 +225,14 @@ function manualTime(form: Partial<Pick<RideFields, "hours" | "minutes">>) {
 
 export function estimateFor(form: RideFields) {
   const riderKg = numeric(form.riderKg);
+  const distanceKm = numeric(form.distance);
+  const ftp = numeric(form.ftpUnit === "wattsPerKg" ? form.ftpWattsPerKg : form.ftpWatts);
+  if (form.estimateMethod === "pace") return estimateAtSpeed(distanceKm, numeric(form.movingSpeed));
+  const planned = numeric(form.plannedPower);
+  const plannedWatts = form.estimateMethod === "power" ? form.plannedPowerUnit === "percent" ?
+    planned / 100 * ftp * (form.ftpUnit === "wattsPerKg" ? riderKg : 1) : planned : undefined;
   return estimateMinutes({
-    distanceKm: numeric(form.distance), ascentM: numeric(form.climbing || 0), effort: form.effort,
-    ftp: numeric(form.ftpUnit === "wattsPerKg" ? form.ftpWattsPerKg : form.ftpWatts),
+    distanceKm, ascentM: numeric(form.climbing || 0), effort: form.effort, ftp, plannedWatts,
     ftpUnit: form.ftpUnit, riderKg: riderKg > 0 ? riderKg : null,
   });
 }
@@ -211,7 +245,7 @@ export function rideMinutes(form: RideFields, estimate = estimateFor(form)) {
   return form.timeMode === "ftp" ? estimate?.middle ?? null : manualTime(form);
 }
 
-export function rideTargets(form: RideFields, minutes = rideMinutes(form), conditions: RideConditions | null = null) {
+export function rideTargets(form: RideFields, minutes = rideMinutes(form), conditions: RideConditions | null = null, legacy = false) {
   const temperatureLow = form.manualWeather && form.temperature ? Number(form.temperature) : null;
   const temperatureHigh = form.manualWeather && form.temperatureHigh ? Number(form.temperatureHigh) : null;
   const humidityLow = form.manualWeather ? optionalNumber(form.humidity) : null;
@@ -233,18 +267,43 @@ export function rideTargets(form: RideFields, minutes = rideMinutes(form), condi
     return { error: "Enter each weather range low to high." } as const;
   }
 
-  const advice = guidance({ minutes, effort: form.effort, temperature, humidity, fuelTarget, waterTarget,
-    fuelAdjustment: form.fuelAdjustment, waterAdjustment: form.waterAdjustment });
-  if (!Number.isFinite(advice.carbs) || !Number.isFinite(advice.fluid)) {
+  const intakeMinutes = legacy || !form.intakeMinutes ? minutes : numeric(form.intakeMinutes);
+  const sodiumRate = legacy || !form.sodiumTarget ? null : numeric(form.sodiumTarget);
+  const tolerance = legacy || !form.toleratedCarbs ? undefined : numeric(form.toleratedCarbs);
+  if (!Number.isSafeInteger(intakeMinutes) || intakeMinutes < minutes ||
+      (sodiumRate != null && !Number.isFinite(sodiumRate)) || (tolerance != null && !Number.isFinite(tolerance))) {
+    return { error: "Check the intake window and hourly targets. The intake window must cover the moving time." } as const;
+  }
+  const guide = guidance({ minutes, intakeMinutes, effort: form.effort, temperature, humidity, fuelTarget, waterTarget,
+    fuelAdjustment: form.fuelAdjustment, waterAdjustment: form.waterAdjustment, tolerance, legacy });
+  const fields = [form.sweatBeforeKg, form.sweatAfterKg, form.sweatFluidMl, form.sweatUrineMl, form.sweatTestMinutes];
+  const test = sweatEstimate({
+    beforeKg: numeric(form.sweatBeforeKg), afterKg: numeric(form.sweatAfterKg), drunkMl: numeric(form.sweatFluidMl),
+    urineMl: form.sweatUrineMl ? numeric(form.sweatUrineMl) : 0, minutes: numeric(form.sweatTestMinutes),
+  });
+  const directRate = numeric(form.measuredSweatRate);
+  const sweatRate = Number.isFinite(directRate) ? directRate : test?.rate ?? null;
+  const sweatSodium = numeric(form.sweatSodium);
+  const loss = sweatRate != null && Number.isFinite(sweatSodium) ? sweatRate * (sweatSodium / 1000) : null;
+  const sodium = sodiumRate == null ? null : sodiumRate * guide.hours;
+  const advice = {
+    ...guide, intakeMinutes, sodiumRate, sodium, sweatRate, sodiumLoss: Number.isFinite(loss) ? loss : null,
+    sweatMassChange: test?.massChangePercent ?? null,
+    sweatInputIssue: (fields.some(Boolean) && !test) ||
+      Boolean(form.measuredSweatRate && !Number.isFinite(directRate)) || Boolean(form.sweatSodium && !Number.isFinite(sweatSodium)),
+  };
+  if (!Number.isFinite(advice.carbs) || !Number.isFinite(advice.fluid) || (sodium != null && !Number.isFinite(sodium))) {
     return { error: "Check the ride time and hourly targets." } as const;
   }
   return { minutes, advice };
 }
 
+export type PlannerAdvice = NonNullable<ReturnType<typeof rideTargets>["advice"]>;
+
 export function planRide({ form, containers, overrides, showRefill }: RideDraft & Pick<StoredRide, "showRefill">,
   minutes = rideMinutes(form), conditions: RideConditions | null = null) {
   if (!containers.every(validContainer)) return { error: "Enter a positive size for each container." } as const;
-  const targets = rideTargets(form, minutes, conditions);
+  const targets = rideTargets(form, minutes, conditions, true);
   if (targets.error) return targets;
 
   const packaged: Array<NonNullable<ReturnType<typeof packagedFuel>> & { id: string }> = [];
