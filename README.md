@@ -32,16 +32,16 @@ Start with the [recipe and intake rules](docs/fuel-lab-recipe-rules.md). They co
 
 ## Publish through ChatGPT Sites
 
-GitHub Actions tests and builds the staged release on pull requests targeting `main` and pushes to `main`. Successful `main` runs attach `dist/` as a build artifact named for the commit. To release Fuel Lab, ask Codex to publish the passing `main` revision to the existing Site.
+On pull requests targeting `main` and pushes to `main`, GitHub Actions stages and builds the app with `stage:sites`, then uses `stage:ci -- <built-directory> --after-build` to copy the full `test/` tree. Playwright serves that build from `dist/`. Successful `main` runs attach the tested `dist/` as a commit-named artifact. For local CI staging, `npm run stage:ci -- <new-directory>` copies the same app files and the full test tree.
 
-Prepare the source in a new, separate directory. Review the staging allowlist when adding public source files, assets, or tests.
+To release Fuel Lab, ask Codex to publish the passing `main` revision to the existing Site. Prepare the deployable source in a new, separate directory. Review the shared app allowlist when adding public source files or assets.
 
 ```sh
 ride_lab_release="$(mktemp -d)"
 npm run stage:sites -- "$ride_lab_release/source"
 ```
 
-From the staged directory, install dependencies with `npm ci` and run `npm run check`. Review the staged source and built `dist/` before sending files to Sites. The allowlist includes code, assets, the lockfile, and synthetic checks. Git history stays in the local repository.
+From the staged directory, run `npm ci`, `npm run typecheck`, and `npm run build`. Review the staged app files and built `dist/` before sending them to Sites. The source staging contains only the allowlisted app files, including the lockfile.
 
 For a first release, use the ChatGPT Sites workflow from the staged source and set its hosting manifest to the returned project ID and static directory `dist`. For later releases, open the existing Site's dedicated source checkout with the Sites workflow. Apply the reviewed public files there, delete any obsolete public files deliberately, and preserve its hosting manifest and project ID. Sites can commit and sync its dedicated source repository during publication. Your local `main` has its own commit workflow.
 

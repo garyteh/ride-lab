@@ -22,15 +22,25 @@ jobs:
         with:
           node-version: 22
 
-      - name: Stage release source
+      - name: Stage app source
         run: npm run stage:sites -- "$RUNNER_TEMP/ride-lab-source"
 
-      - name: Install and check staged release
+      - name: Type-check and build staged app
         working-directory: ${{ runner.temp }}/ride-lab-source
         run: |
           npm ci
+          npm run typecheck
+          npm run build
+
+      - name: Add tests to the built app
+        run: npm run stage:ci -- "$RUNNER_TEMP/ride-lab-source" --after-build
+
+      - name: Run unit and browser tests
+        working-directory: ${{ runner.temp }}/ride-lab-source
+        run: |
+          npm test
           npx playwright install --with-deps chromium
-          npm run check
+          npm run smoke
 
       - name: Upload production build
         if: github.event_name == 'push'
