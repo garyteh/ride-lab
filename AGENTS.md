@@ -26,5 +26,7 @@ Ride Lab hosts public cycling tools on ChatGPT Sites. Fuel Lab plans rides and c
 
 ## Release and privacy
 
+- Keep generated `dist/` files ignored and out of Git and Git LFS. CI uses the build on its runner for testing.
+- Publish to ChatGPT Sites manually when the owner requests a release. Resolve the exact GitHub `main` commit and confirm a successful `Ride Lab CI` push run for that SHA. Use the exact Node.js version reported by that run and rebuild the same commit from `stage:sites` with `npm ci` and `npm run build` before publishing.
 - Keep Git history local. Cite public sources in the repo harness and use synthetic rides in public files, tests, and external AI tools. Keep private research links and personal ride data out of the harness.
 - Use the README's release procedure to stage, check, and review the public source and build. Ask before creating a GitHub repository, publishing, or changing the Site audience.

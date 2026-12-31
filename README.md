@@ -32,16 +32,18 @@ Start with the [recipe and intake rules](docs/fuel-lab-recipe-rules.md). They co
 
 ## Publish through ChatGPT Sites
 
-On pull requests targeting `main` and pushes to `main`, GitHub Actions stages and builds the app with `stage:sites`, then uses `stage:ci -- <built-directory> --after-build` to copy the full `test/` tree. Playwright serves that build from `dist/`. Successful `main` runs attach the tested `dist/` as a commit-named artifact. For local CI staging, `npm run stage:ci -- <new-directory>` copies the same app files and the full test tree.
+On pull requests targeting `main` and pushes to `main`, GitHub Actions stages and builds the app with `stage:sites`, then uses `stage:ci -- <built-directory> --after-build` to copy the full `test/` tree. Playwright serves that exact build from `dist/` on the runner. Keep generated `dist/` files out of Git and Git LFS. For local CI staging, `npm run stage:ci -- <new-directory>` copies the same app files and the full test tree.
 
-To release Fuel Lab, ask Codex to publish the passing `main` revision to the existing Site. Prepare the deployable source in a new, separate directory. Review the shared app allowlist when adding public source files or assets.
+Publishing Fuel Lab to ChatGPT Sites is manual. When the owner requests a release, resolve GitHub's `main` tip to its full commit SHA and confirm a successful **Ride Lab CI** run triggered by a push to `main` for that exact SHA. Open the run's `actions/setup-node` log and record the full Node.js version under **Environment details**.
+
+Open a clean checkout at the verified SHA and select that exact Node.js version. Confirm it with `node --version`, then prepare the deployable source in a new directory. Review the shared app allowlist when adding public source files or assets.
 
 ```sh
 ride_lab_release="$(mktemp -d)"
 npm run stage:sites -- "$ride_lab_release/source"
 ```
 
-From the staged directory, run `npm ci`, `npm run typecheck`, and `npm run build`. Review the staged app files and built `dist/` before sending them to Sites. The source staging contains only the allowlisted app files, including the lockfile.
+From the staged directory, run `npm ci`, `npm run typecheck`, and `npm run build`. Review the staged app files and rebuilt `dist/` before sending them to Sites. The source staging contains only the allowlisted app files, including the lockfile.
 
 For a first release, use the ChatGPT Sites workflow from the staged source and set its hosting manifest to the returned project ID and static directory `dist`. For later releases, open the existing Site's dedicated source checkout with the Sites workflow. Apply the reviewed public files there, delete any obsolete public files deliberately, and preserve its hosting manifest and project ID. Sites can commit and sync its dedicated source repository during publication. Your local `main` has its own commit workflow.
 
